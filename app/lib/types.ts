@@ -64,7 +64,7 @@ export interface EvidenceItem {
   workspace_id: number;
   title: string;
   description: string | null;
-  source_url: string | null;
+  source_urls: string[];
   created_by: string;
   created_at: string;
   updated_at: string;

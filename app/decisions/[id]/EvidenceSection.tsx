@@ -1,12 +1,19 @@
 'use client';
 
-import { useActionState, useEffect, useRef, useState, useTransition } from 'react';
+import { useActionState, useEffect, useState, useTransition } from 'react';
 import {
   createEvidenceAction,
   deleteEvidenceAction,
   updateEvidenceAction,
 } from '@/app/actions/evidence';
 import Button from '@/app/components/Button';
+import {
+  formatReadableUrlLabel,
+  getSafeHttpUrl,
+  MAX_EVIDENCE_URL_LENGTH,
+  MAX_EVIDENCE_URLS,
+  validateEvidenceInputs,
+} from '@/app/lib/evidence-validation';
 import type { EvidenceItem } from '@/app/lib/types';
 
 interface EvidenceSectionProps {
@@ -15,47 +22,117 @@ interface EvidenceSectionProps {
   evidence: EvidenceItem[];
 }
 
-function validateEvidenceClient(title: string, description: string, sourceUrl: string): string | null {
-  const trimmedTitle = title.trim();
-  const trimmedDesc = description.trim();
-  const trimmedUrl = sourceUrl.trim();
+const URL_PLACEHOLDERS = [
+  'https://asana.com/',
+  'https://trello.com/',
+  'https://notion.so/',
+  'https://example.com/research',
+];
 
-  if (trimmedTitle.length < 2) {
-    return 'Evidence title must be at least 2 characters.';
-  }
-  if (trimmedTitle.length > 200) {
-    return 'Evidence title must be 200 characters or fewer.';
-  }
-  if (trimmedDesc.length > 2000) {
-    return 'Description must be 2000 characters or fewer.';
-  }
-  if (trimmedUrl) {
-    if (trimmedUrl.length > 500) {
-      return 'Source URL must be 500 characters or fewer.';
-    }
-    try {
-      const parsed = new URL(trimmedUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return 'Source URL must start with http:// or https://.';
-      }
-    } catch {
-      return 'Please enter a valid URL (e.g. https://example.com/report).';
-    }
-  }
-  return null;
+function validateEvidenceClient(
+  title: string,
+  description: string,
+  sourceUrls: string[]
+): string | null {
+  const result = validateEvidenceInputs(title, description, sourceUrls);
+  return 'error' in result ? result.error : null;
 }
 
-function getSafeHref(url: string | null): string | null {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-  } catch {
-    return null;
+function SourceUrlsEditor({
+  urls,
+  onChange,
+  idPrefix,
+  disabled = false,
+}: {
+  urls: string[];
+  onChange: (next: string[]) => void;
+  idPrefix: string;
+  disabled?: boolean;
+}) {
+  function handleUpdate(index: number, value: string) {
+    const next = [...urls];
+    next[index] = value;
+    onChange(next);
   }
-  return null;
+
+  function handleRemove(index: number) {
+    onChange(urls.filter((_, i) => i !== index));
+  }
+
+  function handleAdd() {
+    if (urls.length < MAX_EVIDENCE_URLS) {
+      onChange([...urls, '']);
+    }
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="block text-xs font-medium text-gray-700">
+          Source URLs (optional)
+        </span>
+        <span className="text-[11px] text-gray-400">
+          {urls.filter((u) => u.trim().length > 0).length}/{MAX_EVIDENCE_URLS} links
+        </span>
+      </div>
+
+      {urls.length === 0 ? (
+        <p className="text-xs text-gray-400 border border-dashed border-gray-200 rounded-lg px-3 py-2 bg-white">
+          No source links added. You can save without links or add one below.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {urls.map((urlValue, index) => (
+            <div key={index} className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center text-[11px] font-semibold shrink-0">
+                {index + 1}
+              </span>
+              <input
+                id={`${idPrefix}-url-${index}`}
+                name="sourceUrls"
+                type="url"
+                maxLength={MAX_EVIDENCE_URL_LENGTH}
+                value={urlValue}
+                disabled={disabled}
+                aria-label={`Source URL ${index + 1}`}
+                onChange={(e) => handleUpdate(index, e.target.value)}
+                placeholder={URL_PLACEHOLDERS[index % URL_PLACEHOLDERS.length]}
+                className="flex-1 min-w-0 px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => handleRemove(index)}
+                aria-label={`Remove URL ${index + 1}`}
+                title="Remove URL"
+                className="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors text-base leading-none shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {urls.length < MAX_EVIDENCE_URLS ? (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={handleAdd}
+            className="text-xs font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer disabled:opacity-50"
+          >
+            + Add Another Link
+          </button>
+        ) : (
+          <span className="text-[11px] text-amber-600 font-medium">
+            Maximum of {MAX_EVIDENCE_URLS} source URLs reached.
+          </span>
+        )}
+        <span className="text-[11px] text-gray-400">Only http:// or https:// links</span>
+      </div>
+    </div>
+  );
 }
 
 function EditEvidenceForm({
@@ -68,6 +145,9 @@ function EditEvidenceForm({
   onClose: () => void;
 }) {
   const [clientError, setClientError] = useState('');
+  const [urls, setUrls] = useState<string[]>(() =>
+    item.source_urls.length > 0 ? [...item.source_urls] : ['']
+  );
   const [editState, editAction, editPending] = useActionState(updateEvidenceAction, undefined);
 
   const errorMessage = clientError || editState?.error;
@@ -77,7 +157,7 @@ function EditEvidenceForm({
     const err = validateEvidenceClient(
       String(formData.get('title') ?? ''),
       String(formData.get('description') ?? ''),
-      String(formData.get('sourceUrl') ?? '')
+      urls
     );
     if (err) {
       e.preventDefault();
@@ -169,26 +249,15 @@ function EditEvidenceForm({
         />
       </div>
 
-      <div>
-        <label
-          htmlFor={`ev-edit-url-${item.id}`}
-          className="block text-xs font-medium text-gray-700 mb-1"
-        >
-          Source URL (optional)
-        </label>
-        <input
-          id={`ev-edit-url-${item.id}`}
-          name="sourceUrl"
-          type="url"
-          maxLength={500}
-          defaultValue={item.source_url ?? ''}
-          placeholder="https://example.com/benchmark"
-          onChange={() => {
-            if (clientError) setClientError('');
-          }}
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        />
-      </div>
+      <SourceUrlsEditor
+        idPrefix={`ev-edit-${item.id}`}
+        urls={urls}
+        disabled={editPending}
+        onChange={(nextUrls) => {
+          setUrls(nextUrls);
+          if (clientError) setClientError('');
+        }}
+      />
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Button type="submit" size="sm" disabled={editPending}>
@@ -213,7 +282,9 @@ function EvidenceCard({
 }) {
   const [editing, setEditing] = useState(false);
 
-  const safeHref = getSafeHref(item.source_url);
+  const safeLinks = item.source_urls
+    .map((url) => getSafeHttpUrl(url))
+    .filter((url): url is string => Boolean(url));
 
   return (
     <li className="rounded-xl border border-gray-200 bg-gray-50/50 p-4 sm:p-5">
@@ -252,18 +323,27 @@ function EvidenceCard({
             </p>
           )}
 
-          {safeHref && (
-            <div>
-              <a
-                href={safeHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 underline break-all"
-              >
-                <span>🔗</span>
-                <span>{safeHref}</span>
-                <span aria-hidden="true">↗</span>
-              </a>
+          {safeLinks.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-0.5">
+              {safeLinks.map((safeHref, idx) => (
+                <a
+                  key={`${safeHref}-${idx}`}
+                  href={safeHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={safeHref}
+                  aria-label={`Open source link ${safeHref} in a new tab`}
+                  className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg border border-indigo-200/80 bg-white text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50/50 transition-colors"
+                >
+                  <span aria-hidden="true" className="shrink-0">
+                    🔗
+                  </span>
+                  <span className="truncate">{formatReadableUrlLabel(safeHref)}</span>
+                  <span aria-hidden="true" className="shrink-0">
+                    ↗
+                  </span>
+                </a>
+              ))}
             </div>
           )}
 
@@ -290,6 +370,64 @@ function EvidenceCard({
   );
 }
 
+function AddEvidenceFields({
+  disabled,
+  onClearError,
+}: {
+  disabled: boolean;
+  onClearError: () => void;
+}) {
+  const [urls, setUrls] = useState<string[]>(['']);
+
+  return (
+    <>
+      <div>
+        <label htmlFor="ev-add-title" className="block text-xs font-medium text-gray-700 mb-1">
+          Title <span className="text-red-500">*</span>
+        </label>
+        <input
+          id="ev-add-title"
+          name="title"
+          type="text"
+          required
+          aria-required="true"
+          maxLength={200}
+          disabled={disabled}
+          onChange={onClearError}
+          placeholder="e.g. Q3 Performance Benchmark Report"
+          className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+      </div>
+
+      <div>
+        <label htmlFor="ev-add-desc" className="block text-xs font-medium text-gray-700 mb-1">
+          Description (optional)
+        </label>
+        <textarea
+          id="ev-add-desc"
+          name="description"
+          rows={3}
+          maxLength={2000}
+          disabled={disabled}
+          onChange={onClearError}
+          placeholder="Summarize key findings or why this matters..."
+          className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+        />
+      </div>
+
+      <SourceUrlsEditor
+        idPrefix="ev-add"
+        urls={urls}
+        disabled={disabled}
+        onChange={(nextUrls) => {
+          setUrls(nextUrls);
+          onClearError();
+        }}
+      />
+    </>
+  );
+}
+
 function AddEvidenceForm({
   decisionId,
   workspaceId,
@@ -302,22 +440,12 @@ function AddEvidenceForm({
   const [addClientError, setAddClientError] = useState('');
   const [addState, addAction, addPending] = useActionState(createEvidenceAction, undefined);
 
-  const addFormRef = useRef<HTMLFormElement>(null);
-  const lastAddActionId = useRef<number | undefined>(undefined);
-
-  useEffect(() => {
-    if (addState?.success && addState.actionId && addState.actionId !== lastAddActionId.current) {
-      lastAddActionId.current = addState.actionId;
-      addFormRef.current?.reset();
-    }
-  }, [addState]);
-
   function handleAddSubmit(e: React.FormEvent<HTMLFormElement>) {
     const formData = new FormData(e.currentTarget);
     const err = validateEvidenceClient(
       String(formData.get('title') ?? ''),
       String(formData.get('description') ?? ''),
-      String(formData.get('sourceUrl') ?? '')
+      formData.getAll('sourceUrls').map((v) => String(v))
     );
     if (err) {
       e.preventDefault();
@@ -331,7 +459,6 @@ function AddEvidenceForm({
 
   return (
     <form
-      ref={addFormRef}
       action={addAction}
       onSubmit={handleAddSubmit}
       noValidate
@@ -360,58 +487,13 @@ function AddEvidenceForm({
         </div>
       )}
 
-      <div>
-        <label htmlFor="ev-add-title" className="block text-xs font-medium text-gray-700 mb-1">
-          Title <span className="text-red-500">*</span>
-        </label>
-        <input
-          id="ev-add-title"
-          name="title"
-          type="text"
-          required
-          aria-required="true"
-          maxLength={200}
-          onChange={() => {
-            if (addClientError) setAddClientError('');
-          }}
-          placeholder="e.g. Q3 Performance Benchmark Report"
-          className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        />
-      </div>
-
-      <div>
-        <label htmlFor="ev-add-desc" className="block text-xs font-medium text-gray-700 mb-1">
-          Description (optional)
-        </label>
-        <textarea
-          id="ev-add-desc"
-          name="description"
-          rows={3}
-          maxLength={2000}
-          onChange={() => {
-            if (addClientError) setAddClientError('');
-          }}
-          placeholder="Summarize key findings or why this matters..."
-          className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-        />
-      </div>
-
-      <div>
-        <label htmlFor="ev-add-url" className="block text-xs font-medium text-gray-700 mb-1">
-          Source URL (optional)
-        </label>
-        <input
-          id="ev-add-url"
-          name="sourceUrl"
-          type="url"
-          maxLength={500}
-          onChange={() => {
-            if (addClientError) setAddClientError('');
-          }}
-          placeholder="https://example.com/research"
-          className="w-full px-3.5 py-2 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-        />
-      </div>
+      <AddEvidenceFields
+        key={addState?.actionId ?? 'initial'}
+        disabled={addPending}
+        onClearError={() => {
+          if (addClientError) setAddClientError('');
+        }}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" disabled={addPending}>

@@ -237,13 +237,22 @@ export async function getDecisionDetails(
     const evCreator = Array.isArray(row.users) ? row.users[0] : row.users;
     const evCreatorName =
       evCreator?.full_name?.trim() || evCreator?.email || 'Team Member';
+    const rowWithUrls = row as typeof row & {
+      source_urls?: string[] | null;
+      source_url?: string | null;
+    };
+    const sourceUrls = Array.isArray(rowWithUrls.source_urls)
+      ? rowWithUrls.source_urls
+      : rowWithUrls.source_url
+        ? [rowWithUrls.source_url]
+        : [];
     return {
       id: row.id,
       decision_id: row.decision_id,
       workspace_id: row.workspace_id,
       title: row.title,
       description: row.description,
-      source_url: row.source_url,
+      source_urls: sourceUrls,
       created_by: row.created_by,
       created_at: row.created_at,
       updated_at: row.updated_at,

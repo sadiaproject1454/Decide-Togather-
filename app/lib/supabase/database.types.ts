@@ -178,7 +178,7 @@ export type Database = {
           decision_id: number
           description: string | null
           id: number
-          source_url: string | null
+          source_urls: string[]
           title: string
           updated_at: string
           workspace_id: number
@@ -189,7 +189,7 @@ export type Database = {
           decision_id: number
           description?: string | null
           id?: never
-          source_url?: string | null
+          source_urls?: string[]
           title: string
           updated_at?: string
           workspace_id: number
@@ -200,7 +200,7 @@ export type Database = {
           decision_id?: number
           description?: string | null
           id?: never
-          source_url?: string | null
+          source_urls?: string[]
           title?: string
           updated_at?: string
           workspace_id?: number

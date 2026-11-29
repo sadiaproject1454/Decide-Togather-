@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/app/lib/supabase/server';
 import { requireUser } from '@/app/lib/auth';
+import { validateEvidenceInputs } from '@/app/lib/evidence-validation';
 
 export interface EvidenceActionState {
   error?: string;
@@ -10,46 +11,16 @@ export interface EvidenceActionState {
   actionId?: number;
 }
 
-function validateEvidenceInputs(
-  titleRaw: FormDataEntryValue | null,
-  descriptionRaw: FormDataEntryValue | null,
-  sourceUrlRaw: FormDataEntryValue | null
-) {
-  const title = String(titleRaw ?? '').trim();
-  const descriptionText = String(descriptionRaw ?? '').trim();
-  const sourceUrlText = String(sourceUrlRaw ?? '').trim();
-
-  if (!title || title.length < 2) {
-    return { error: 'Evidence title must be at least 2 characters.' } as const;
+function mapEvidenceDbError(error: { code?: string; message?: string } | null, fallback: string): string {
+  const msg = error?.message ?? '';
+  if (
+    error?.code === 'PGRST204' ||
+    error?.code === '42703' ||
+    msg.includes('source_urls')
+  ) {
+    return 'Database migration 20261129000001_evidence_multiple_source_urls.sql must be applied in Supabase before saving multiple source URLs.';
   }
-  if (title.length > 200) {
-    return { error: 'Evidence title must be 200 characters or fewer.' } as const;
-  }
-  if (descriptionText.length > 2000) {
-    return { error: 'Description must be 2000 characters or fewer.' } as const;
-  }
-
-  let sourceUrl: string | null = null;
-  if (sourceUrlText) {
-    if (sourceUrlText.length > 500) {
-      return { error: 'Source URL must be 500 characters or fewer.' } as const;
-    }
-    try {
-      const parsedUrl = new URL(sourceUrlText);
-      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-        return { error: 'Source URL must start with http:// or https://.' } as const;
-      }
-      sourceUrl = parsedUrl.toString();
-    } catch {
-      return { error: 'Please enter a valid URL (e.g. https://example.com/report).' } as const;
-    }
-  }
-
-  return {
-    title,
-    description: descriptionText || null,
-    sourceUrl,
-  } as const;
+  return msg || fallback;
 }
 
 export async function createEvidenceAction(
@@ -69,9 +40,9 @@ export async function createEvidenceAction(
   }
 
   const parsed = validateEvidenceInputs(
-    formData.get('title'),
-    formData.get('description'),
-    formData.get('sourceUrl')
+    String(formData.get('title') ?? ''),
+    String(formData.get('description') ?? ''),
+    formData.getAll('sourceUrls').map((v) => String(v))
   );
 
   if ('error' in parsed) {
@@ -101,7 +72,7 @@ export async function createEvidenceAction(
       workspace_id: decision.workspace_id,
       title: parsed.title,
       description: parsed.description,
-      source_url: parsed.sourceUrl,
+      source_urls: parsed.sourceUrls,
       created_by: user.id,
     })
     .select('id')
@@ -109,7 +80,7 @@ export async function createEvidenceAction(
 
   if (insertErr || !inserted) {
     return {
-      error: insertErr?.message ?? 'Could not add evidence. Please check your permissions.',
+      error: mapEvidenceDbError(insertErr, 'Could not add evidence. Please check your permissions.'),
     };
   }
 
@@ -139,9 +110,9 @@ export async function updateEvidenceAction(
   }
 
   const parsed = validateEvidenceInputs(
-    formData.get('title'),
-    formData.get('description'),
-    formData.get('sourceUrl')
+    String(formData.get('title') ?? ''),
+    String(formData.get('description') ?? ''),
+    formData.getAll('sourceUrls').map((v) => String(v))
   );
 
   if ('error' in parsed) {
@@ -155,7 +126,7 @@ export async function updateEvidenceAction(
     .update({
       title: parsed.title,
       description: parsed.description,
-      source_url: parsed.sourceUrl,
+      source_urls: parsed.sourceUrls,
     })
     .eq('id', evidenceId)
     .eq('decision_id', decisionId)
@@ -163,7 +134,7 @@ export async function updateEvidenceAction(
     .maybeSingle();
 
   if (updateErr) {
-    return { error: updateErr.message };
+    return { error: mapEvidenceDbError(updateErr, 'Could not update evidence.') };
   }
   if (!updated) {
     return { error: 'Evidence not found or you do not have permission to edit it.' };
