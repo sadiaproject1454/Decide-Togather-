@@ -84,3 +84,39 @@ export async function requireUser(): Promise<CurrentUserContext> {
   }
   return current;
 }
+
+/**
+ * Verifies against PostgreSQL (via RLS-scoped queries) whether a user is
+ * the workspace creator/owner or holds the 'admin' role in workspace_members.
+ */
+export async function verifyCallerIsWorkspaceAdmin(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  workspaceId: number,
+  callerId: string
+): Promise<{ isAdmin: boolean; ownerId: string | null }> {
+  const { data: workspace } = await supabase
+    .from('workspaces')
+    .select('id, owner_id')
+    .eq('id', workspaceId)
+    .maybeSingle();
+
+  if (!workspace) {
+    return { isAdmin: false, ownerId: null };
+  }
+
+  if (workspace.owner_id === callerId) {
+    return { isAdmin: true, ownerId: workspace.owner_id };
+  }
+
+  const { data: membership } = await supabase
+    .from('workspace_members')
+    .select('role')
+    .eq('workspace_id', workspaceId)
+    .eq('user_id', callerId)
+    .maybeSingle();
+
+  return {
+    isAdmin: membership?.role === 'admin',
+    ownerId: workspace.owner_id,
+  };
+}

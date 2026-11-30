@@ -266,6 +266,83 @@ export type Database = {
         }
         Relationships: []
       }
+      workspace_invitations: {
+        Row: {
+          accepted_at: string | null;
+          accepted_by: string | null;
+          created_at: string;
+          expires_at: string;
+          id: number;
+          invited_by: string | null;
+          invited_email: string;
+          revoked_at: string | null;
+          revoked_by: string | null;
+          role: string;
+          status: string;
+          token_hash: string;
+          workspace_id: number;
+        };
+        Insert: {
+          accepted_at?: string | null;
+          accepted_by?: string | null;
+          created_at?: string;
+          expires_at?: string;
+          id?: never;
+          invited_by?: string | null;
+          invited_email: string;
+          revoked_at?: string | null;
+          revoked_by?: string | null;
+          role?: string;
+          status?: string;
+          token_hash: string;
+          workspace_id: number;
+        };
+        Update: {
+          accepted_at?: string | null;
+          accepted_by?: string | null;
+          created_at?: string;
+          expires_at?: string;
+          id?: never;
+          invited_by?: string | null;
+          invited_email?: string;
+          revoked_at?: string | null;
+          revoked_by?: string | null;
+          role?: string;
+          status?: string;
+          token_hash?: string;
+          workspace_id?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "workspace_invitations_accepted_by_fkey";
+            columns: ["accepted_by"];
+            isOneToOne: false;
+            referencedRelation: "users";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "workspace_invitations_invited_by_fkey";
+            columns: ["invited_by"];
+            isOneToOne: false;
+            referencedRelation: "users";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "workspace_invitations_revoked_by_fkey";
+            columns: ["revoked_by"];
+            isOneToOne: false;
+            referencedRelation: "users";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "workspace_invitations_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       workspace_members: {
         Row: {
           id: number
@@ -342,6 +419,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      accept_workspace_invitation: {
+        Args: { p_token_hash: string };
+        Returns: {
+          joined_now: boolean;
+          role: string;
+          workspace_id: number;
+          workspace_name: string;
+        }[];
+      };
       add_workspace_member_by_email: {
         Args: { p_email: string; p_role?: string; p_workspace_id: number };
         Returns: {
@@ -350,6 +436,16 @@ export type Database = {
           role: string;
           user_id: string;
           workspace_id: number;
+        }[];
+      };
+      get_workspace_invitation_summary: {
+        Args: { p_token_hash: string };
+        Returns: {
+          already_member: boolean;
+          expires_at: string | null;
+          invitation_state: string;
+          role: string | null;
+          workspace_name: string | null;
         }[];
       };
       increment_option_vote: { Args: { p_option_id: number }; Returns: number };

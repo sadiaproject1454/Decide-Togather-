@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/app/lib/supabase/server';
-import { requireUser } from '@/app/lib/auth';
+import { requireUser, verifyCallerIsWorkspaceAdmin } from '@/app/lib/auth';
 import type { WorkspaceRole } from '@/app/lib/types';
 
 export interface MemberActionState {
@@ -21,38 +21,6 @@ function parseRole(raw: FormDataEntryValue | null): WorkspaceRole | null {
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
-
-async function verifyCallerIsWorkspaceAdmin(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  workspaceId: number,
-  callerId: string
-): Promise<{ isAdmin: boolean; ownerId: string | null }> {
-  const { data: workspace } = await supabase
-    .from('workspaces')
-    .select('id, owner_id')
-    .eq('id', workspaceId)
-    .maybeSingle();
-
-  if (!workspace) {
-    return { isAdmin: false, ownerId: null };
-  }
-
-  if (workspace.owner_id === callerId) {
-    return { isAdmin: true, ownerId: workspace.owner_id };
-  }
-
-  const { data: membership } = await supabase
-    .from('workspace_members')
-    .select('role')
-    .eq('workspace_id', workspaceId)
-    .eq('user_id', callerId)
-    .maybeSingle();
-
-  return {
-    isAdmin: membership?.role === 'admin',
-    ownerId: workspace.owner_id,
-  };
 }
 
 /**

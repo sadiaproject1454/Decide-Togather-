@@ -1,5 +1,21 @@
 export type DecisionStatus = 'open' | 'voting' | 'closed';
 export type WorkspaceRole = 'admin' | 'member';
+export type WorkspaceInvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
+
+export interface WorkspaceInvitationItem {
+  id: number;
+  workspace_id: number;
+  invited_email: string;
+  role: WorkspaceRole;
+  status: WorkspaceInvitationStatus;
+  invited_by: string | null;
+  accepted_by: string | null;
+  revoked_by: string | null;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
 
 export interface UserProfile {
   id: string;
