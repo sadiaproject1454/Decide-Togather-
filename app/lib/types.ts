@@ -1,6 +1,22 @@
 export type DecisionStatus = 'open' | 'voting' | 'closed';
 export type WorkspaceRole = 'admin' | 'member';
 export type WorkspaceInvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
+export type InvitationPreviewState =
+  | 'pending'
+  | 'accepted'
+  | 'revoked'
+  | 'expired'
+  | 'unavailable'
+  | 'unverified_email';
+
+export interface WorkspaceInvitationPreview {
+  state: InvitationPreviewState;
+  workspaceName: string | null;
+  role: WorkspaceRole | null;
+  expiresAt: string | null;
+  alreadyMember: boolean;
+  error: string | null;
+}
 
 export interface WorkspaceInvitationItem {
   id: number;

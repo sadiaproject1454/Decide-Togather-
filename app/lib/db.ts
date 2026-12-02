@@ -1,11 +1,14 @@
 import { createClient } from '@/app/lib/supabase/server';
+import { hashInvitationToken, parseRawInvitationToken } from '@/app/lib/invitations';
 import type {
   DecisionItem,
   DecisionOptionPointItem,
   DecisionStatus,
   EvidenceItem,
+  InvitationPreviewState,
   OptionPointType,
   WorkspaceInvitationItem,
+  WorkspaceInvitationPreview,
   WorkspaceInvitationStatus,
   WorkspaceMemberItem,
   WorkspaceRole,
@@ -385,4 +388,83 @@ export async function getWorkspaceInvitations(workspaceId: number): Promise<{
   });
 
   return { invitations, error: null };
+}
+
+/**
+ * Fetches an authenticated user's invitation summary via the SECURITY DEFINER
+ * get_workspace_invitation_summary RPC. Never queries workspace_invitations directly
+ * and never exposes token_hash or private details on mismatch.
+ */
+export async function getWorkspaceInvitationSummary(
+  rawToken: string
+): Promise<WorkspaceInvitationPreview> {
+  const unavailablePreview: WorkspaceInvitationPreview = {
+    state: 'unavailable',
+    workspaceName: null,
+    role: null,
+    expiresAt: null,
+    alreadyMember: false,
+    error: null,
+  };
+
+  const validToken = parseRawInvitationToken(rawToken);
+  if (!validToken) {
+    return unavailablePreview;
+  }
+
+  const tokenHash = hashInvitationToken(validToken);
+  const supabase = await createClient();
+
+  const { data, error } = await supabase.rpc('get_workspace_invitation_summary', {
+    p_token_hash: tokenHash,
+  });
+
+  if (error) {
+    const code = error.code ?? '';
+    const msg = error.message ?? '';
+    if (code === '42501' || msg.includes('Authentication required')) {
+      return unavailablePreview;
+    }
+    return {
+      ...unavailablePreview,
+      error: 'Unable to load invitation details right now. Please try again.',
+    };
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) {
+    return unavailablePreview;
+  }
+
+  const normalizedState: InvitationPreviewState =
+    row.invitation_state === 'pending' ||
+    row.invitation_state === 'accepted' ||
+    row.invitation_state === 'revoked' ||
+    row.invitation_state === 'expired' ||
+    row.invitation_state === 'unverified_email'
+      ? row.invitation_state
+      : 'unavailable';
+
+  if (normalizedState === 'unavailable' || normalizedState === 'unverified_email') {
+    return {
+      state: normalizedState,
+      workspaceName: null,
+      role: null,
+      expiresAt: null,
+      alreadyMember: false,
+      error: null,
+    };
+  }
+
+  const normalizedRole: WorkspaceRole | null =
+    row.role === 'admin' || row.role === 'member' ? row.role : null;
+
+  return {
+    state: normalizedState,
+    workspaceName: row.workspace_name ?? null,
+    role: normalizedRole,
+    expiresAt: row.expires_at ?? null,
+    alreadyMember: Boolean(row.already_member),
+    error: null,
+  };
 }

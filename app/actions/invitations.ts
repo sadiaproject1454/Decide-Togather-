@@ -1,13 +1,17 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
 import { createClient } from '@/app/lib/supabase/server';
 import { requireUser, verifyCallerIsWorkspaceAdmin } from '@/app/lib/auth';
 import {
   buildInvitationUrl,
+  buildSafeInvitationReturnPath,
   generateInvitationToken,
+  hashInvitationToken,
   parseInvitationEmail,
   parseInvitationRole,
+  parseRawInvitationToken,
   resolveValidatedAppOrigin,
 } from '@/app/lib/invitations';
 import type {
@@ -23,6 +27,10 @@ export interface InvitationActionState {
   invitationUrl?: string;
   invitation?: WorkspaceInvitationItem;
   revokedInvitationId?: number;
+}
+
+export interface AcceptInvitationActionState {
+  error?: string;
 }
 
 const INVITATION_SELECT_COLUMNS =
@@ -274,4 +282,110 @@ export async function revokeWorkspaceInvitationAction(
     actionId: updated.id,
     revokedInvitationId: updated.id,
   };
+}
+
+function mapAcceptInvitationError(
+  error: { code?: string; message?: string } | null
+): string {
+  const code = error?.code ?? '';
+  const msg = error?.message ?? '';
+
+  if (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    code === 'PGRST202' ||
+    msg.includes('accept_workspace_invitation')
+  ) {
+    return 'Workspace invitations are unavailable until database migration 20261130000001_workspace_invitations.sql is applied.';
+  }
+  if (msg.includes('verify your email address')) {
+    return 'Please verify your email address before accepting an invitation.';
+  }
+  if (msg.includes('restricted to the invited email address')) {
+    return 'This invitation is restricted to a different email address. Sign in with the invited email address to accept it.';
+  }
+  if (msg.includes('already been accepted')) {
+    return 'This invitation has already been accepted.';
+  }
+  if (msg.includes('has been revoked')) {
+    return 'This invitation has been revoked by a workspace admin.';
+  }
+  if (msg.includes('has expired')) {
+    return 'This invitation has expired. Please ask a workspace admin for a new invitation link.';
+  }
+  if (msg.includes('no longer exists')) {
+    return 'The workspace for this invitation no longer exists.';
+  }
+  if (
+    code === 'P0002' ||
+    code === '22023' ||
+    msg.includes('invalid or unavailable') ||
+    msg.includes('Invalid invitation link')
+  ) {
+    return 'This invitation link is invalid or unavailable.';
+  }
+  if (code === '42501') {
+    return 'You are not authorized to accept this invitation with the current account.';
+  }
+
+  return 'Could not accept this invitation right now. Please try again.';
+}
+
+/**
+ * Accepts a pending workspace invitation atomically via the authenticated
+ * accept_workspace_invitation(p_token_hash) RPC. Preserves existing member roles
+ * and redirects to the workspace on success.
+ */
+export async function acceptWorkspaceInvitationAction(
+  _prevState: AcceptInvitationActionState | undefined,
+  formData: FormData
+): Promise<AcceptInvitationActionState> {
+  const validToken = parseRawInvitationToken(formData.get('token'));
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    const safeReturnPath = buildSafeInvitationReturnPath(validToken);
+    redirect(`/login?next=${encodeURIComponent(safeReturnPath)}`);
+  }
+
+  if (!user.email || !user.email_confirmed_at) {
+    return {
+      error: 'Please verify your email address before accepting an invitation.',
+    };
+  }
+
+  if (!validToken) {
+    return { error: 'This invitation link is invalid or unavailable.' };
+  }
+
+  const tokenHash = hashInvitationToken(validToken);
+
+  const { data, error } = await supabase.rpc('accept_workspace_invitation', {
+    p_token_hash: tokenHash,
+  });
+
+  if (error) {
+    return { error: mapAcceptInvitationError(error) };
+  }
+
+  const accepted = Array.isArray(data) ? data[0] : data;
+  if (
+    !accepted ||
+    !Number.isSafeInteger(accepted.workspace_id) ||
+    accepted.workspace_id <= 0
+  ) {
+    return { error: 'Could not accept this invitation. Please try again.' };
+  }
+
+  revalidatePath('/dashboard');
+  revalidatePath('/workspaces');
+  revalidatePath(`/workspaces/${accepted.workspace_id}`);
+  revalidatePath('/decisions', 'layout');
+
+  redirect(`/workspaces/${accepted.workspace_id}`);
 }

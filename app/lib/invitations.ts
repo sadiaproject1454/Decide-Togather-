@@ -9,6 +9,7 @@ import type { WorkspaceRole } from '@/app/lib/types';
  */
 
 const INVITATION_TOKEN_BYTES = 32;
+const RAW_TOKEN_REGEX = /^[A-Za-z0-9_-]{1,256}$/;
 const EMAIL_MIN_LENGTH = 3;
 const EMAIL_MAX_LENGTH = 254;
 const EMAIL_FORMAT_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -235,4 +236,44 @@ export async function resolveValidatedAppOrigin(): Promise<
 export function buildInvitationUrl(validatedOrigin: string, rawToken: string): string {
   const url = new URL(`/invitations/${encodeURIComponent(rawToken)}`, validatedOrigin);
   return url.toString();
+}
+
+/**
+ * Validates and normalizes a raw URL-safe invitation token parameter.
+ * Rejects empty, oversized, or non-base64url path/control characters.
+ */
+export function parseRawInvitationToken(
+  rawToken: FormDataEntryValue | string | null | undefined
+): string | null {
+  if (typeof rawToken !== 'string') {
+    return null;
+  }
+  const trimmed = rawToken.trim();
+  if (!trimmed || !RAW_TOKEN_REGEX.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Constructs a validated internal return path pointing back to /invitations/[token].
+ * Falls back safely to /dashboard if the token is invalid.
+ */
+export function buildSafeInvitationReturnPath(
+  rawToken: string | null | undefined
+): string {
+  const validToken = parseRawInvitationToken(rawToken);
+  if (!validToken) {
+    return '/dashboard';
+  }
+  const candidate = `/invitations/${validToken}`;
+  if (
+    !candidate.startsWith('/invitations/') ||
+    candidate.startsWith('//') ||
+    candidate.includes('\\') ||
+    /[\r\n]/.test(candidate)
+  ) {
+    return '/dashboard';
+  }
+  return candidate;
 }
