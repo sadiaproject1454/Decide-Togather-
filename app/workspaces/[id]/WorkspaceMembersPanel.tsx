@@ -16,6 +16,7 @@ interface WorkspaceMembersPanelProps {
   currentUserId: string;
   isAdmin: boolean;
   members: WorkspaceMemberItem[];
+  invitationsSection?: React.ReactNode;
 }
 
 function validateEmailClient(email: string): string | null {
@@ -153,6 +154,7 @@ export default function WorkspaceMembersPanel({
   currentUserId,
   isAdmin,
   members,
+  invitationsSection,
 }: WorkspaceMembersPanelProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -343,6 +345,16 @@ export default function WorkspaceMembersPanel({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {isAdmin ? (
+        invitationsSection && <div className="mt-6">{invitationsSection}</div>
+      ) : (
+        <div className="mt-6 pt-5 border-t border-gray-200">
+          <p className="text-xs text-gray-500 leading-relaxed">
+            Only workspace owners and admins can invite teammates or manage pending invitations.
+          </p>
         </div>
       )}
 

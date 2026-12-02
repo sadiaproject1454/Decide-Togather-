@@ -10,6 +10,8 @@ import { requireUser } from '@/app/lib/auth';
 import { getWorkspaceDetails } from '@/app/lib/db';
 import WorkspaceManageControls from './WorkspaceManageControls';
 import WorkspaceMembersPanel from './WorkspaceMembersPanel';
+import WorkspaceInvitationsSection from './WorkspaceInvitationsSection';
+import { WorkspaceInvitationsSkeleton } from './WorkspaceInvitationsPanel';
 import DeletedDecisionBanner from './DeletedDecisionBanner';
 
 async function WorkspaceContent({ paramsPromise }: { paramsPromise: Promise<{ id: string }> }) {
@@ -119,13 +121,23 @@ async function WorkspaceContent({ paramsPromise }: { paramsPromise: Promise<{ id
             )}
           </div>
 
-          {/* Members */}
+          {/* Members & Invitations */}
           <WorkspaceMembersPanel
             workspaceId={workspace.id}
             workspaceName={workspace.name}
             currentUserId={currentUser.id}
             isAdmin={isAdmin}
             members={members}
+            invitationsSection={
+              isAdmin ? (
+                <Suspense fallback={<WorkspaceInvitationsSkeleton />}>
+                  <WorkspaceInvitationsSection
+                    workspaceId={workspace.id}
+                    workspaceName={workspace.name}
+                  />
+                </Suspense>
+              ) : undefined
+            }
           />
         </div>
       </div>

@@ -5,6 +5,8 @@ import type {
   DecisionStatus,
   EvidenceItem,
   OptionPointType,
+  WorkspaceInvitationItem,
+  WorkspaceInvitationStatus,
   WorkspaceMemberItem,
   WorkspaceRole,
   WorkspaceSummary,
@@ -302,4 +304,85 @@ export async function getDecisionDetails(
     evidence,
     optionPoints,
   };
+}
+
+const SAFE_INVITATION_SELECT_COLUMNS =
+  'id, workspace_id, invited_email, role, status, invited_by, accepted_by, revoked_by, expires_at, accepted_at, revoked_at, created_at';
+
+/**
+ * Loads safe invitation fields for a workspace using the authenticated Supabase
+ * server client (enforcing RLS). Never selects or exposes token_hash.
+ */
+export async function getWorkspaceInvitations(workspaceId: number): Promise<{
+  invitations: WorkspaceInvitationItem[];
+  error: string | null;
+}> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from('workspace_invitations')
+    .select(SAFE_INVITATION_SELECT_COLUMNS)
+    .eq('workspace_id', workspaceId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    const code = error.code ?? '';
+    const msg = error.message ?? '';
+    if (
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      msg.includes('relation "public.workspace_invitations" does not exist')
+    ) {
+      return {
+        invitations: [],
+        error:
+          'Workspace invitations require migration 20261130000001_workspace_invitations.sql to be applied in Supabase.',
+      };
+    }
+    return {
+      invitations: [],
+      error: 'Unable to load workspace invitations right now.',
+    };
+  }
+
+  const nowMs = Date.now();
+  const invitations: WorkspaceInvitationItem[] = (data ?? []).map((row) => {
+    const role: WorkspaceRole = row.role === 'admin' ? 'admin' : 'member';
+    const rawStatus: WorkspaceInvitationStatus =
+      row.status === 'accepted' ||
+      row.status === 'revoked' ||
+      row.status === 'expired'
+        ? row.status
+        : 'pending';
+
+    const expiresAtMs = new Date(row.expires_at).getTime();
+    const status: WorkspaceInvitationStatus =
+      rawStatus === 'pending' && Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs
+        ? 'expired'
+        : rawStatus;
+
+    return {
+      id: row.id,
+      workspace_id: row.workspace_id,
+      invited_email: row.invited_email,
+      role,
+      status,
+      invited_by: row.invited_by,
+      accepted_by: row.accepted_by,
+      revoked_by: row.revoked_by,
+      expires_at: row.expires_at,
+      accepted_at: row.accepted_at,
+      revoked_at: row.revoked_at,
+      created_at: row.created_at,
+    };
+  });
+
+  invitations.sort((a, b) => {
+    const aPending = a.status === 'pending' ? 0 : 1;
+    const bPending = b.status === 'pending' ? 0 : 1;
+    if (aPending !== bPending) return aPending - bPending;
+    return b.created_at.localeCompare(a.created_at);
+  });
+
+  return { invitations, error: null };
 }
