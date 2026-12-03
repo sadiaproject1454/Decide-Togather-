@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
+import AuthRedirectLink from '@/app/components/AuthRedirectLink';
 import Button from '@/app/components/Button';
 import VerifyEmailNotice from './VerifyEmailNotice';
 
@@ -25,9 +26,20 @@ export default function VerifyEmailPage() {
             <VerifyEmailNotice />
           </Suspense>
           <div className="space-y-3">
-            <Button href="/login" fullWidth>
-              Go to Login
-            </Button>
+            <Suspense
+              fallback={
+                <Button href="/login" fullWidth>
+                  Go to Login
+                </Button>
+              }
+            >
+              <AuthRedirectLink
+                basePath="/login"
+                className="inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 bg-indigo-600 text-white hover:bg-indigo-700 shadow-sm px-4 py-2 text-sm w-full"
+              >
+                Go to Login
+              </AuthRedirectLink>
+            </Suspense>
             <Button href="/" variant="ghost" fullWidth>
               Back to Home
             </Button>

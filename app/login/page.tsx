@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
+import AuthRedirectLink from '@/app/components/AuthRedirectLink';
 import LoginForm from './LoginForm';
 
 export default function LoginPage() {
@@ -15,9 +16,20 @@ export default function LoginPage() {
         <h2 className="mt-6 text-2xl font-bold text-gray-900">Welcome back</h2>
         <p className="mt-2 text-sm text-gray-500">
           Don&apos;t have an account?{' '}
-          <Link href="/signup" className="text-indigo-600 font-medium hover:text-indigo-700">
-            Sign up for free
-          </Link>
+          <Suspense
+            fallback={
+              <Link href="/signup" className="text-indigo-600 font-medium hover:text-indigo-700">
+                Sign up for free
+              </Link>
+            }
+          >
+            <AuthRedirectLink
+              basePath="/signup"
+              className="text-indigo-600 font-medium hover:text-indigo-700"
+            >
+              Sign up for free
+            </AuthRedirectLink>
+          </Suspense>
         </p>
       </div>
 

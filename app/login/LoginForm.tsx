@@ -5,10 +5,11 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { loginAction } from '@/app/actions/auth';
 import Button from '@/app/components/Button';
+import { DEFAULT_AUTH_REDIRECT, getSafeRedirectPath } from '@/app/lib/redirect';
 
 export default function LoginForm() {
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next') ?? '/dashboard';
+  const nextPath = getSafeRedirectPath(searchParams.get('next'), DEFAULT_AUTH_REDIRECT);
   const [state, formAction, pending] = useActionState(loginAction, undefined);
 
   return (

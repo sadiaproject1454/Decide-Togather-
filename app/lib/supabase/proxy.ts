@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { DEFAULT_AUTH_REDIRECT, getSafeRedirectPath } from '@/app/lib/redirect';
 import type { Database } from './database.types';
 
 const PROTECTED_PREFIXES = ['/dashboard', '/workspaces', '/decisions', '/profile', '/settings'];
@@ -51,14 +52,20 @@ export async function updateSession(request: NextRequest) {
   if (!user && isProtected) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
-    url.searchParams.set('next', pathname);
+    url.search = '';
+    url.searchParams.set(
+      'next',
+      getSafeRedirectPath(`${pathname}${request.nextUrl.search}`, DEFAULT_AUTH_REDIRECT)
+    );
     return NextResponse.redirect(url);
   }
 
   if (user && isAuthPage) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/dashboard';
-    return NextResponse.redirect(url);
+    const safeNext = getSafeRedirectPath(
+      request.nextUrl.searchParams.get('next'),
+      DEFAULT_AUTH_REDIRECT
+    );
+    return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
   return supabaseResponse;

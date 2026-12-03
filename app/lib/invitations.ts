@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { headers } from 'next/headers';
+import { DEFAULT_AUTH_REDIRECT, getSafeRedirectPath } from '@/app/lib/redirect';
 import type { WorkspaceRole } from '@/app/lib/types';
 
 /**
@@ -264,16 +265,7 @@ export function buildSafeInvitationReturnPath(
 ): string {
   const validToken = parseRawInvitationToken(rawToken);
   if (!validToken) {
-    return '/dashboard';
+    return DEFAULT_AUTH_REDIRECT;
   }
-  const candidate = `/invitations/${validToken}`;
-  if (
-    !candidate.startsWith('/invitations/') ||
-    candidate.startsWith('//') ||
-    candidate.includes('\\') ||
-    /[\r\n]/.test(candidate)
-  ) {
-    return '/dashboard';
-  }
-  return candidate;
+  return getSafeRedirectPath(`/invitations/${validToken}`, DEFAULT_AUTH_REDIRECT);
 }

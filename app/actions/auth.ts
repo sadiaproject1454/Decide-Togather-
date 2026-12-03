@@ -4,10 +4,45 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { createClient } from '@/app/lib/supabase/server';
+import { resolveValidatedAppOrigin } from '@/app/lib/invitations';
+import {
+  buildAuthRouteWithNext,
+  DEFAULT_AUTH_REDIRECT,
+  getSafeRedirectPath,
+} from '@/app/lib/redirect';
 
 export interface AuthActionState {
   error?: string;
   success?: string;
+}
+
+async function resolveAuthRedirectOrigin(): Promise<string> {
+  const validated = await resolveValidatedAppOrigin();
+  if ('origin' in validated) {
+    return validated.origin;
+  }
+
+  const headerList = await headers();
+  const rawOrigin = headerList.get('origin')?.trim();
+  const rawHost = headerList.get('host')?.trim();
+
+  if (rawOrigin && rawHost) {
+    try {
+      const parsed = new URL(rawOrigin);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username &&
+        !parsed.password &&
+        parsed.host.toLowerCase() === rawHost.toLowerCase()
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to default local origin
+    }
+  }
+
+  return 'http://localhost:3000';
 }
 
 export async function loginAction(
@@ -16,7 +51,7 @@ export async function loginAction(
 ): Promise<AuthActionState> {
   const email = String(formData.get('email') ?? '').trim();
   const password = String(formData.get('password') ?? '');
-  const nextPath = String(formData.get('next') ?? '/dashboard');
+  const safeRedirect = getSafeRedirectPath(formData.get('next'), DEFAULT_AUTH_REDIRECT);
 
   if (!email || !password) {
     return { error: 'Please enter both your email and password.' };
@@ -33,10 +68,6 @@ export async function loginAction(
   }
 
   revalidatePath('/', 'layout');
-
-  // Prevent open-redirect: only allow safe internal paths
-  const safeRedirect =
-    nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/dashboard';
   redirect(safeRedirect);
 }
 
@@ -47,6 +78,7 @@ export async function signupAction(
   const fullName = String(formData.get('fullName') ?? '').trim();
   const email = String(formData.get('email') ?? '').trim();
   const password = String(formData.get('password') ?? '');
+  const safeNext = getSafeRedirectPath(formData.get('next'), DEFAULT_AUTH_REDIRECT);
 
   if (!fullName || fullName.length < 2) {
     return { error: 'Please enter your full name (at least 2 characters).' };
@@ -58,8 +90,11 @@ export async function signupAction(
     return { error: 'Password must be at least 8 characters long.' };
   }
 
-  const headerList = await headers();
-  const origin = headerList.get('origin') ?? 'http://localhost:3000';
+  const origin = await resolveAuthRedirectOrigin();
+  const callbackUrl = new URL('/auth/callback', origin);
+  if (safeNext !== DEFAULT_AUTH_REDIRECT) {
+    callbackUrl.searchParams.set('next', safeNext);
+  }
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
@@ -69,7 +104,7 @@ export async function signupAction(
       data: {
         full_name: fullName,
       },
-      emailRedirectTo: `${origin}/auth/callback`,
+      emailRedirectTo: callbackUrl.toString(),
     },
   });
 
@@ -80,11 +115,11 @@ export async function signupAction(
   // If email confirmation is disabled, Supabase immediately returns a session.
   if (data.session) {
     revalidatePath('/', 'layout');
-    redirect('/dashboard');
+    redirect(safeNext);
   }
 
-  // Otherwise, prompt the user to confirm their email address.
-  redirect(`/auth/verify-email?email=${encodeURIComponent(email)}`);
+  // Otherwise, prompt the user to confirm their email address while preserving next.
+  redirect(buildAuthRouteWithNext('/auth/verify-email', safeNext, { email }));
 }
 
 export async function logoutAction() {
