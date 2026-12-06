@@ -1,8 +1,12 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useActionState, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
-import { deleteDecisionAction, updateDecisionAction } from '@/app/actions/decisions';
+import {
+  deleteDecisionAction,
+  updateDecisionAction,
+  voteDecisionOptionAction,
+} from '@/app/actions/decisions';
 import { StatusBadge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
 import type {
@@ -148,6 +152,48 @@ export default function DecisionDetailClient({
 
   const [editState, editAction, editPending] = useActionState(updateDecisionAction, undefined);
   const [deleteState, deleteAction, deletePending] = useActionState(deleteDecisionAction, undefined);
+
+  const [voteFeedback, setVoteFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [votingOptionId, setVotingOptionId] = useState<number | null>(null);
+  const [votePending, startVoteTransition] = useTransition();
+  const voteInFlightRef = useRef(false);
+
+  const totalVotes = decision.options.reduce((sum, opt) => sum + opt.votes, 0);
+  const canVote = decision.status !== 'closed';
+
+  function handleVote(optionId: number) {
+    if (!canVote || votePending || voteInFlightRef.current) {
+      return;
+    }
+
+    voteInFlightRef.current = true;
+    setVotingOptionId(optionId);
+    setVoteFeedback(null);
+
+    const formData = new FormData();
+    formData.set('decisionId', String(decision.id));
+    formData.set('optionId', String(optionId));
+
+    startVoteTransition(async () => {
+      try {
+        const res = await voteDecisionOptionAction(undefined, formData);
+        if (res?.error) {
+          setVoteFeedback({ type: 'error', text: res.error });
+          return;
+        }
+        setVoteFeedback({
+          type: 'success',
+          text: res?.success ?? 'Vote recorded successfully.',
+        });
+      } finally {
+        voteInFlightRef.current = false;
+        setVotingOptionId(null);
+      }
+    });
+  }
 
   const optionsSignature = decision.options.map((o) => `${o.id}:${o.label}`).join('|');
 
@@ -484,11 +530,33 @@ export default function DecisionDetailClient({
         {/* Options & Evidence */}
         <div className="md:col-span-2 space-y-6">
           <div className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h2 className="font-semibold text-gray-900">
                 Decision Options ({decision.options.length})
               </h2>
+              <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
+                {totalVotes} total vote{totalVotes === 1 ? '' : 's'}
+              </span>
             </div>
+
+            {!canVote && (
+              <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
+                Voting is closed for this decision. Final vote counts remain visible below.
+              </div>
+            )}
+
+            {voteFeedback && (
+              <div
+                role={voteFeedback.type === 'error' ? 'alert' : 'status'}
+                className={`mb-4 rounded-lg border px-3.5 py-2.5 text-xs ${
+                  voteFeedback.type === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : 'bg-green-50 border-green-200 text-green-700'
+                }`}
+              >
+                {voteFeedback.type === 'success' ? `✅ ${voteFeedback.text}` : voteFeedback.text}
+              </div>
+            )}
 
             {decision.options.length === 0 ? (
               <div className="border border-dashed border-gray-200 rounded-xl p-6 text-center text-sm text-gray-400">
@@ -496,29 +564,68 @@ export default function DecisionDetailClient({
               </div>
             ) : (
               <ul className="space-y-4">
-                {decision.options.map((option, index) => (
-                  <li
-                    key={option.id}
-                    className="p-4 sm:p-5 rounded-xl border border-gray-200 bg-gray-50/60"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-bold shrink-0">
-                        {index + 1}
-                      </span>
-                      <span className="text-sm sm:text-base font-semibold text-gray-900 break-words">
-                        {option.label}
-                      </span>
-                    </div>
+                {decision.options.map((option, index) => {
+                  const voteShare =
+                    totalVotes > 0 ? Math.round((option.votes / totalVotes) * 100) : 0;
+                  const isVotingThis = votePending && votingOptionId === option.id;
 
-                    <OptionPointsSection
-                      decisionId={decision.id}
-                      optionId={option.id}
-                      optionLabel={option.label}
-                      workspaceId={decision.workspace_id}
-                      points={optionPoints.filter((p) => p.decision_option_id === option.id)}
-                    />
-                  </li>
-                ))}
+                  return (
+                    <li
+                      key={option.id}
+                      className="p-4 sm:p-5 rounded-xl border border-gray-200 bg-gray-50/60"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-bold shrink-0">
+                            {index + 1}
+                          </span>
+                          <span className="text-sm sm:text-base font-semibold text-gray-900 break-words min-w-0">
+                            {option.label}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-10 sm:pl-0">
+                          <span className="text-xs font-semibold text-gray-700 bg-white border border-gray-200 px-2.5 py-1 rounded-full">
+                            {option.votes} vote{option.votes === 1 ? '' : 's'}
+                            {totalVotes > 0 ? ` (${voteShare}%)` : ''}
+                          </span>
+
+                          {canVote && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={votePending}
+                              onClick={() => handleVote(option.id)}
+                            >
+                              {isVotingThis ? 'Voting…' : 'Vote'}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {totalVotes > 0 && (
+                        <div
+                          className="mt-3 h-1.5 w-full rounded-full bg-gray-200 overflow-hidden"
+                          aria-hidden="true"
+                        >
+                          <div
+                            className="h-full rounded-full bg-indigo-500 transition-all duration-300"
+                            style={{ width: `${voteShare}%` }}
+                          />
+                        </div>
+                      )}
+
+                      <OptionPointsSection
+                        decisionId={decision.id}
+                        optionId={option.id}
+                        optionLabel={option.label}
+                        workspaceId={decision.workspace_id}
+                        points={optionPoints.filter((p) => p.decision_option_id === option.id)}
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

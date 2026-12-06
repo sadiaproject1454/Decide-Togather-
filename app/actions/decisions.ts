@@ -11,6 +11,13 @@ export interface DecisionActionState {
   success?: string;
 }
 
+export interface VoteActionState {
+  error?: string;
+  success?: string;
+  optionId?: number;
+  votes?: number;
+}
+
 const VALID_STATUSES: DecisionStatus[] = ['open', 'voting', 'closed'];
 
 function validateDecisionInputs(
@@ -291,4 +298,74 @@ export async function deleteDecisionAction(
   revalidatePath(`/workspaces/${data.workspace_id}`);
 
   redirect(`/workspaces/${data.workspace_id}?decisionDeleted=1`);
+}
+
+/**
+ * Records a vote (+1) on an option belonging to an open/voting decision
+ * using the existing SECURITY INVOKER increment_option_vote RPC so PostgreSQL
+ * RLS continues enforcing workspace membership.
+ */
+export async function voteDecisionOptionAction(
+  _prevState: VoteActionState | undefined,
+  formData: FormData
+): Promise<VoteActionState> {
+  await requireUser();
+
+  const decisionId = Number(formData.get('decisionId'));
+  const optionId = Number(formData.get('optionId'));
+
+  if (!Number.isSafeInteger(decisionId) || decisionId <= 0) {
+    return { error: 'Invalid decision ID.' };
+  }
+  if (!Number.isSafeInteger(optionId) || optionId <= 0) {
+    return { error: 'Invalid option ID.' };
+  }
+
+  const supabase = await createClient();
+
+  const { data: optionRow, error: optionErr } = await supabase
+    .from('decision_options')
+    .select('id, decision_id, label, decisions!inner(id, workspace_id, status)')
+    .eq('id', optionId)
+    .eq('decision_id', decisionId)
+    .maybeSingle();
+
+  if (optionErr || !optionRow) {
+    return {
+      error: 'Decision option not found or you do not have permission to vote here.',
+    };
+  }
+
+  const parentDecision = Array.isArray(optionRow.decisions)
+    ? optionRow.decisions[0]
+    : optionRow.decisions;
+
+  if (!parentDecision) {
+    return { error: 'Parent decision could not be verified.' };
+  }
+
+  if (parentDecision.status === 'closed') {
+    return { error: 'Voting is closed for this decision.' };
+  }
+
+  const { data: updatedVotes, error: voteError } = await supabase.rpc('increment_option_vote', {
+    p_option_id: optionRow.id,
+  });
+
+  if (voteError || typeof updatedVotes !== 'number') {
+    return {
+      error: 'Could not record your vote. Make sure you belong to this workspace.',
+    };
+  }
+
+  revalidatePath('/dashboard');
+  revalidatePath('/decisions');
+  revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/workspaces/${parentDecision.workspace_id}`);
+
+  return {
+    success: `Vote recorded for "${optionRow.label}".`,
+    optionId: optionRow.id,
+    votes: updatedVotes,
+  };
 }

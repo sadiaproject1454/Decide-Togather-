@@ -153,17 +153,29 @@ function PointRow({
 
   return (
     <li
-      className={`rounded-lg border p-3 ${
+      className={`rounded-lg border p-3 space-y-2.5 ${
         isPro ? 'border-emerald-200/80 bg-emerald-50/40' : 'border-rose-200/80 bg-rose-50/40'
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-xs sm:text-sm text-gray-800 leading-relaxed break-words min-w-0 flex-1">
-          {point.content}
-        </p>
+      <p className="text-xs sm:text-sm text-gray-800 leading-relaxed break-words">
+        {point.content}
+      </p>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
+          <span>👤 {point.creatorName}</span>
+          <span>
+            📅{' '}
+            {new Date(point.created_at).toLocaleDateString('en-US', {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            })}
+          </span>
+        </div>
 
         {point.canManage && (
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -182,18 +194,6 @@ function PointRow({
             </button>
           </div>
         )}
-      </div>
-
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
-        <span>👤 {point.creatorName}</span>
-        <span>
-          📅{' '}
-          {new Date(point.created_at).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })}
-        </span>
       </div>
     </li>
   );
