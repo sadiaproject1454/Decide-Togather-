@@ -104,12 +104,26 @@ export async function getWorkspaceDetails(
     options: (d.decision_options ?? []).sort((a, b) => a.id - b.id),
   }));
 
+  const isCurrentOwner = currentUserId ? ws.owner_id === currentUserId : false;
+  const canViewMemberEmails =
+    isCurrentOwner ||
+    Boolean(
+      currentUserId &&
+        (membersData ?? []).some(
+          (row) => row.user_id === currentUserId && row.role === 'admin'
+        )
+    );
+
   const members: WorkspaceMemberItem[] = (membersData ?? [])
     .map((m) => {
       const joinedUser = Array.isArray(m.users) ? m.users[0] : m.users;
       const isMemberOwner = m.user_id === ws.owner_id;
       const normalizedRole: WorkspaceRole =
         isMemberOwner || m.role === 'admin' ? 'admin' : 'member';
+      const canSeeEmail = Boolean(
+        currentUserId && (canViewMemberEmails || m.user_id === currentUserId)
+      );
+
       return {
         id: m.id,
         workspace_id: m.workspace_id,
@@ -117,12 +131,17 @@ export async function getWorkspaceDetails(
         role: normalizedRole,
         joined_at: m.joined_at,
         isOwner: isMemberOwner,
-        user: joinedUser ?? {
-          id: m.user_id,
-          email: '',
-          full_name: 'Member',
-          avatar_url: null,
-        },
+        user: joinedUser
+          ? {
+              ...joinedUser,
+              email: canSeeEmail ? joinedUser.email : '',
+            }
+          : {
+              id: m.user_id,
+              email: '',
+              full_name: 'Member',
+              avatar_url: null,
+            },
       };
     })
     .sort((a, b) => {
@@ -131,7 +150,6 @@ export async function getWorkspaceDetails(
       return a.joined_at.localeCompare(b.joined_at);
     });
 
-  const isCurrentOwner = currentUserId ? ws.owner_id === currentUserId : false;
   const currentMembership = currentUserId
     ? members.find((m) => m.user_id === currentUserId)
     : undefined;

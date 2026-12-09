@@ -154,10 +154,16 @@ export default function WorkspaceInvitationsPanel({
     setClientError('');
   }
 
+  const createdInviteIsNoLongerPending = Boolean(
+    createState?.actionId &&
+      invitations.some((inv) => inv.id === createState.actionId && inv.status !== 'pending')
+  );
+
   const activeCreatedInvite =
     createState?.invitationUrl &&
     createState.actionId &&
-    createState.actionId !== dismissedActionId
+    createState.actionId !== dismissedActionId &&
+    !createdInviteIsNoLongerPending
       ? {
           actionId: createState.actionId,
           url: createState.invitationUrl,
@@ -409,10 +415,16 @@ export default function WorkspaceInvitationsPanel({
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-gray-500">
                   <span>Sent {formatShortDate(invitation.created_at)}</span>
-                  <span>
-                    {invitation.status === 'expired' ? 'Expired' : 'Expires'}{' '}
-                    {formatShortDate(invitation.expires_at)}
-                  </span>
+                  {invitation.status === 'accepted' && invitation.accepted_at ? (
+                    <span>Accepted {formatShortDate(invitation.accepted_at)}</span>
+                  ) : invitation.status === 'revoked' && invitation.revoked_at ? (
+                    <span>Revoked {formatShortDate(invitation.revoked_at)}</span>
+                  ) : (
+                    <span>
+                      {invitation.status === 'expired' ? 'Expired' : 'Expires'}{' '}
+                      {formatShortDate(invitation.expires_at)}
+                    </span>
+                  )}
                 </div>
 
                 {isPending && (

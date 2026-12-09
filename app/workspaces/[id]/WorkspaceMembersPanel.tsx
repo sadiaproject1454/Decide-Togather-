@@ -224,10 +224,20 @@ export default function WorkspaceMembersPanel({
     });
   }
 
+  const currentMember = members.find((m) => m.user_id === currentUserId);
+  const currentRoleLabel = currentMember?.isOwner
+    ? 'Owner'
+    : isAdmin
+      ? 'Admin'
+      : 'Member';
+
   return (
     <div>
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <h2 className="font-semibold text-gray-900">Members ({members.length})</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-semibold text-gray-900">Members ({members.length})</h2>
+          <Badge label={`Your role: ${currentRoleLabel}`} color={isAdmin ? 'indigo' : 'gray'} />
+        </div>
         {isAdmin && (
           <Button
             variant={showAddForm ? 'secondary' : 'outline'}
@@ -266,7 +276,8 @@ export default function WorkspaceMembersPanel({
       ) : (
         <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">
           {members.map((member) => {
-            const name = member.user.full_name?.trim() || member.user.email || 'Member';
+            const name =
+              member.user.full_name?.trim() || member.user.email || 'Workspace Member';
             const isSelf = member.user_id === currentUserId;
             const isOwner = Boolean(member.isOwner);
             const canAdminManageTarget = isAdmin && !isOwner && !isSelf;
@@ -289,7 +300,9 @@ export default function WorkspaceMembersPanel({
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-gray-400 truncate">{member.user.email}</p>
+                    {member.user.email && (
+                      <p className="text-xs text-gray-400 truncate">{member.user.email}</p>
+                    )}
                   </div>
                   <Badge
                     label={isOwner ? 'Owner' : member.role === 'admin' ? 'Admin' : 'Member'}
@@ -297,13 +310,19 @@ export default function WorkspaceMembersPanel({
                   />
                 </div>
 
+                {isSelf && isOwner && (
+                  <p className="text-[11px] text-gray-400">
+                    Workspace owner cannot leave without deleting the workspace.
+                  </p>
+                )}
+
                 {(canAdminManageTarget || canSelfLeave) && (
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     {canAdminManageTarget && (
                       <>
                         <button
                           type="button"
-                          disabled={rolePending}
+                          disabled={rolePending || removePending}
                           onClick={() => handleRoleChange(member, nextRole)}
                           className="text-[11px] font-medium text-gray-600 hover:text-indigo-600 px-2.5 py-1 rounded-lg border border-gray-200 bg-white hover:border-indigo-200 disabled:opacity-50 transition-colors cursor-pointer"
                         >
@@ -330,7 +349,7 @@ export default function WorkspaceMembersPanel({
                     {canSelfLeave && (
                       <button
                         type="button"
-                        disabled={removePending}
+                        disabled={rolePending || removePending}
                         onClick={() => {
                           setRemoveError('');
                           setRemoveTarget(member);

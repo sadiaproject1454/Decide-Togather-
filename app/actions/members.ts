@@ -23,6 +23,28 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+function mapMemberDbError(
+  error: { code?: string; message?: string } | null,
+  fallback: string
+): string {
+  const code = error?.code ?? '';
+  const msg = error?.message ?? '';
+
+  if (msg.includes('workspace creator must remain an admin')) {
+    return 'The workspace creator must remain an admin.';
+  }
+  if (msg.includes('change your own workspace role')) {
+    return 'You cannot change your own workspace role.';
+  }
+  if (msg.includes('user or workspace of an existing membership')) {
+    return 'Cannot change the user or workspace of an existing membership.';
+  }
+  if (code === '42501') {
+    return 'You do not have permission to manage this workspace membership.';
+  }
+  return fallback;
+}
+
 /**
  * Adds an existing registered Decide Together user to a workspace by email.
  * Restricted strictly to workspace admins via server verification + PostgreSQL RPC/RLS.
@@ -37,7 +59,7 @@ export async function addWorkspaceMemberAction(
   const email = String(formData.get('email') ?? '').trim().toLowerCase();
   const role = parseRole(formData.get('role') ?? 'member');
 
-  if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
     return { error: 'Invalid workspace ID.' };
   }
   if (!email || !isValidEmail(email) || email.length > 254) {
@@ -96,10 +118,10 @@ export async function updateMemberRoleAction(
   const memberId = Number(formData.get('memberId'));
   const role = parseRole(formData.get('role'));
 
-  if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
     return { error: 'Invalid workspace ID.' };
   }
-  if (!Number.isInteger(memberId) || memberId <= 0) {
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
     return { error: 'Invalid member ID.' };
   }
   if (!role) {
@@ -142,7 +164,7 @@ export async function updateMemberRoleAction(
     .maybeSingle();
 
   if (updateErr) {
-    return { error: updateErr.message };
+    return { error: mapMemberDbError(updateErr, 'Could not update member role.') };
   }
   if (!updated) {
     return { error: 'Could not update member role or permission denied.' };
@@ -171,10 +193,10 @@ export async function removeWorkspaceMemberAction(
   const workspaceId = Number(formData.get('workspaceId'));
   const memberId = Number(formData.get('memberId'));
 
-  if (!Number.isInteger(workspaceId) || workspaceId <= 0) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) {
     return { error: 'Invalid workspace ID.' };
   }
-  if (!Number.isInteger(memberId) || memberId <= 0) {
+  if (!Number.isSafeInteger(memberId) || memberId <= 0) {
     return { error: 'Invalid member ID.' };
   }
 
@@ -213,7 +235,7 @@ export async function removeWorkspaceMemberAction(
     .maybeSingle();
 
   if (deleteErr) {
-    return { error: deleteErr.message };
+    return { error: mapMemberDbError(deleteErr, 'Could not remove member from workspace.') };
   }
   if (!deleted) {
     return { error: 'Could not remove member or permission denied.' };
