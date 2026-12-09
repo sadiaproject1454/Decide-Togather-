@@ -203,6 +203,9 @@ export async function getDecisionDetails(
   workspaceName: string;
   creatorName: string;
   canManage: boolean;
+  isWorkspaceAdmin: boolean;
+  userVotedOptionId: number | null;
+  userVoteLoadError: string | null;
   evidence: EvidenceItem[];
   optionPoints: DecisionOptionPointItem[];
 } | null> {
@@ -241,7 +244,7 @@ export async function getDecisionDetails(
     }
   }
 
-  const [{ data: evidenceRows }, { data: pointRows }] = await Promise.all([
+  const [{ data: evidenceRows }, { data: pointRows }, userVoteRes] = await Promise.all([
     supabase
       .from('evidence')
       .select('*, users!evidence_created_by_fkey(full_name, email)')
@@ -254,7 +257,35 @@ export async function getDecisionDetails(
       .eq('decision_id', decisionId)
       .eq('workspace_id', data.workspace_id)
       .order('created_at', { ascending: true }),
+    currentUserId
+      ? supabase
+          .from('decision_votes')
+          .select('option_id')
+          .eq('decision_id', decisionId)
+          .eq('user_id', currentUserId)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
   ]);
+
+  let userVotedOptionId: number | null = null;
+  let userVoteLoadError: string | null = null;
+
+  if (userVoteRes.error) {
+    const code = userVoteRes.error.code ?? '';
+    const msg = userVoteRes.error.message ?? '';
+    const isPreMigrationMissingTable =
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      msg.includes('relation "public.decision_votes" does not exist') ||
+      msg.includes("Could not find the table 'public.decision_votes'");
+
+    if (!isPreMigrationMissingTable) {
+      userVoteLoadError =
+        'Unable to verify your existing ballot right now. Aggregate results are shown below.';
+    }
+  } else if (typeof userVoteRes.data?.option_id === 'number') {
+    userVotedOptionId = userVoteRes.data.option_id;
+  }
 
   const evidence: EvidenceItem[] = (evidenceRows ?? []).map((row) => {
     const evCreator = Array.isArray(row.users) ? row.users[0] : row.users;
@@ -322,6 +353,9 @@ export async function getDecisionDetails(
     workspaceName: wsObj?.name ?? 'Workspace',
     creatorName,
     canManage,
+    isWorkspaceAdmin,
+    userVotedOptionId,
+    userVoteLoadError,
     evidence,
     optionPoints,
   };

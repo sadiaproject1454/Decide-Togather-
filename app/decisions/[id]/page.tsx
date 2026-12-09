@@ -32,6 +32,9 @@ async function DecisionDetailContent({
         workspaceName={data.workspaceName}
         creatorName={data.creatorName}
         canManage={data.canManage}
+        isWorkspaceAdmin={data.isWorkspaceAdmin}
+        userVotedOptionId={data.userVotedOptionId}
+        userVoteLoadError={data.userVoteLoadError}
         evidence={data.evidence}
         optionPoints={data.optionPoints}
       />

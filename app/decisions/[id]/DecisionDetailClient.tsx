@@ -2,13 +2,16 @@
 
 import { useActionState, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
+  closeDecisionAction,
   deleteDecisionAction,
   updateDecisionAction,
   voteDecisionOptionAction,
 } from '@/app/actions/decisions';
-import { StatusBadge } from '@/app/components/Badge';
+import { Badge, StatusBadge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
+import { computeDecisionResults } from '@/app/lib/decision-results';
 import type {
   DecisionItem,
   DecisionOptionPointItem,
@@ -23,6 +26,9 @@ interface Props {
   workspaceName: string;
   creatorName: string;
   canManage: boolean;
+  isWorkspaceAdmin: boolean;
+  userVotedOptionId: number | null;
+  userVoteLoadError: string | null;
   evidence: EvidenceItem[];
   optionPoints: DecisionOptionPointItem[];
 }
@@ -143,29 +149,48 @@ export default function DecisionDetailClient({
   workspaceName,
   creatorName,
   canManage,
+  isWorkspaceAdmin,
+  userVotedOptionId,
+  userVoteLoadError,
   evidence,
   optionPoints,
 }: Props) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
+  const router = useRouter();
+  const [mode, setMode] = useState<'view' | 'edit' | 'close' | 'delete'>('view');
   const [clientError, setClientError] = useState('');
   const [showEditFeedback, setShowEditFeedback] = useState(false);
 
   const [editState, editAction, editPending] = useActionState(updateDecisionAction, undefined);
+  const [closeState, closeAction, closePending] = useActionState(closeDecisionAction, undefined);
   const [deleteState, deleteAction, deletePending] = useActionState(deleteDecisionAction, undefined);
 
   const [voteFeedback, setVoteFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [lastVoteResult, setLastVoteResult] = useState<{
+    decisionId: number;
+    optionId: number;
+    serverBaseline: number | null;
+  } | null>(null);
   const [votingOptionId, setVotingOptionId] = useState<number | null>(null);
   const [votePending, startVoteTransition] = useTransition();
   const voteInFlightRef = useRef(false);
 
-  const totalVotes = decision.options.reduce((sum, opt) => sum + opt.votes, 0);
-  const canVote = decision.status !== 'closed';
+  const selectedOptionId =
+    lastVoteResult &&
+    lastVoteResult.decisionId === decision.id &&
+    lastVoteResult.serverBaseline === userVotedOptionId
+      ? lastVoteResult.optionId
+      : userVotedOptionId;
+
+  const results = computeDecisionResults(decision.options, decision.status);
+  const totalVotes = results.totalVotes;
+  const canVote = !results.isClosed;
+  const metricsByOptionId = new Map(results.options.map((m) => [m.optionId, m]));
 
   function handleVote(optionId: number) {
-    if (!canVote || votePending || voteInFlightRef.current) {
+    if (!canVote || votePending || voteInFlightRef.current || optionId === selectedOptionId) {
       return;
     }
 
@@ -184,10 +209,18 @@ export default function DecisionDetailClient({
           setVoteFeedback({ type: 'error', text: res.error });
           return;
         }
+        if (typeof res?.optionId === 'number') {
+          setLastVoteResult({
+            decisionId: decision.id,
+            optionId: res.optionId,
+            serverBaseline: userVotedOptionId,
+          });
+        }
         setVoteFeedback({
           type: 'success',
           text: res?.success ?? 'Vote recorded successfully.',
         });
+        router.refresh();
       } finally {
         voteInFlightRef.current = false;
         setVotingOptionId(null);
@@ -314,38 +347,65 @@ export default function DecisionDetailClient({
         </div>
       </div>
 
-      {/* Manage Buttons (Creator or Workspace Admin) */}
-      {canManage && (
+      {/* Manage Buttons (Creator or Workspace Admin; Close restricted to Workspace Admin/Owner) */}
+      {(canManage || (isWorkspaceAdmin && canVote)) && (
         <div className="mb-6 space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant={mode === 'edit' ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => {
-                if (mode === 'edit') {
-                  setMode('view');
+            {canManage && (
+              <Button
+                variant={mode === 'edit' ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => {
+                  if (mode === 'edit') {
+                    setMode('view');
+                    setClientError('');
+                    setShowEditFeedback(false);
+                  } else {
+                    openEditMode();
+                  }
+                }}
+              >
+                ✏️ {mode === 'edit' ? 'Close Editor' : 'Edit Decision'}
+              </Button>
+            )}
+
+            {isWorkspaceAdmin && canVote && (
+              <Button
+                variant={mode === 'close' ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => {
                   setClientError('');
                   setShowEditFeedback(false);
-                } else {
-                  openEditMode();
-                }
-              }}
-            >
-              ✏️ {mode === 'edit' ? 'Close Editor' : 'Edit Decision'}
-            </Button>
+                  setMode(mode === 'close' ? 'view' : 'close');
+                }}
+              >
+                🔒 {mode === 'close' ? 'Cancel Close' : 'Close Decision'}
+              </Button>
+            )}
 
-            <Button
-              variant={mode === 'delete' ? 'danger' : 'outline'}
-              size="sm"
-              onClick={() => {
-                setClientError('');
-                setShowEditFeedback(false);
-                setMode(mode === 'delete' ? 'view' : 'delete');
-              }}
-            >
-              🗑️ {mode === 'delete' ? 'Cancel Delete' : 'Delete Decision'}
-            </Button>
+            {canManage && (
+              <Button
+                variant={mode === 'delete' ? 'danger' : 'outline'}
+                size="sm"
+                onClick={() => {
+                  setClientError('');
+                  setShowEditFeedback(false);
+                  setMode(mode === 'delete' ? 'view' : 'delete');
+                }}
+              >
+                🗑️ {mode === 'delete' ? 'Cancel Delete' : 'Delete Decision'}
+              </Button>
+            )}
           </div>
+
+          {closeState?.success && decision.status === 'closed' && (
+            <div
+              role="status"
+              className="bg-green-50 border border-green-200 text-green-700 text-sm px-4 py-3 rounded-xl"
+            >
+              ✅ {closeState.success}
+            </div>
+          )}
 
           {showEditFeedback && editState?.success && mode === 'edit' && !clientError && (
             <div
@@ -354,6 +414,52 @@ export default function DecisionDetailClient({
             >
               ✅ {editState.success}
             </div>
+          )}
+
+          {/* Close Decision Confirmation Panel (Admins/Owners only) */}
+          {mode === 'close' && isWorkspaceAdmin && canVote && (
+            <form
+              action={closeAction}
+              className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-4"
+            >
+              <input type="hidden" name="decisionId" value={decision.id} />
+              <div>
+                <h2 className="text-base font-semibold text-amber-950">
+                  Close voting on &ldquo;{decision.title}&rdquo;?
+                </h2>
+                <p className="text-xs text-amber-800 mt-1 leading-relaxed">
+                  Closing disables further voting and finalizes the current result (
+                  <strong>
+                    {totalVotes} total vote{totalVotes === 1 ? '' : 's'}
+                  </strong>
+                  ). Final vote counts will remain preserved and visible to all workspace members.
+                </p>
+              </div>
+
+              {closeState?.error && (
+                <div
+                  role="alert"
+                  className="bg-white border border-red-300 text-red-700 text-xs px-3 py-2 rounded-lg"
+                >
+                  {closeState.error}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="submit" size="sm" disabled={closePending}>
+                  {closePending ? 'Closing decision…' : 'Confirm Close Decision'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={closePending}
+                  onClick={() => setMode('view')}
+                >
+                  Keep Open
+                </Button>
+              </div>
+            </form>
           )}
 
           {/* Delete Confirmation Panel */}
@@ -474,10 +580,21 @@ export default function DecisionDetailClient({
                       defaultValue={decision.status as DecisionStatus}
                       className="w-full px-3.5 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
-                      <option value="open">Open</option>
-                      <option value="voting">Voting</option>
-                      <option value="closed">Closed</option>
+                      {(isWorkspaceAdmin || decision.status !== 'closed') && (
+                        <>
+                          <option value="open">Open</option>
+                          <option value="voting">Voting</option>
+                        </>
+                      )}
+                      {(isWorkspaceAdmin || decision.status === 'closed') && (
+                        <option value="closed">Closed</option>
+                      )}
                     </select>
+                    {!isWorkspaceAdmin && (
+                      <p className="text-[11px] text-gray-400 mt-1">
+                        Only workspace owners or admins can close or reopen decisions.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -531,17 +648,46 @@ export default function DecisionDetailClient({
         <div className="md:col-span-2 space-y-6">
           <div className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <h2 className="font-semibold text-gray-900">
-                Decision Options ({decision.options.length})
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-semibold text-gray-900">
+                  Decision Options ({decision.options.length})
+                </h2>
+                <Badge
+                  label={
+                    results.isClosed && results.totalVotes > 0
+                      ? `Final · ${results.statusHeadline}`
+                      : results.statusHeadline
+                  }
+                  color={
+                    results.resultState === 'leading'
+                      ? 'indigo'
+                      : results.resultState === 'tie'
+                        ? 'yellow'
+                        : 'gray'
+                  }
+                />
+              </div>
               <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
                 {totalVotes} total vote{totalVotes === 1 ? '' : 's'}
               </span>
             </div>
 
             {!canVote && (
-              <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600">
-                Voting is closed for this decision. Final vote counts remain visible below.
+              <div
+                role="status"
+                className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-700"
+              >
+                <strong>Final Results:</strong> Voting is closed for this decision. Final vote counts
+                are locked and preserved below.
+              </div>
+            )}
+
+            {userVoteLoadError && !voteFeedback && (
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800"
+              >
+                {userVoteLoadError}
               </div>
             )}
 
@@ -565,56 +711,102 @@ export default function DecisionDetailClient({
             ) : (
               <ul className="space-y-4">
                 {decision.options.map((option, index) => {
-                  const voteShare =
-                    totalVotes > 0 ? Math.round((option.votes / totalVotes) * 100) : 0;
+                  const metric = metricsByOptionId.get(option.id);
+                  const voteCount = metric?.votes ?? 0;
+                  const voteShare = metric?.percentage ?? 0;
+                  const isLeader = Boolean(metric?.isLeader);
+                  const isTiedLeader = Boolean(metric?.isTiedLeader);
+                  const isUserChoice = selectedOptionId === option.id;
                   const isVotingThis = votePending && votingOptionId === option.id;
 
                   return (
                     <li
                       key={option.id}
-                      className="p-4 sm:p-5 rounded-xl border border-gray-200 bg-gray-50/60"
+                      className={`p-4 sm:p-5 rounded-xl border transition-colors ${
+                        isUserChoice
+                          ? 'border-emerald-300 bg-emerald-50/40'
+                          : isLeader
+                            ? 'border-indigo-300 bg-indigo-50/40'
+                            : isTiedLeader
+                              ? 'border-amber-300 bg-amber-50/40'
+                              : 'border-gray-200 bg-gray-50/60'
+                      }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-bold shrink-0">
+                        <div className="flex items-start sm:items-center gap-3 min-w-0">
+                          <span
+                            className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                              isLeader
+                                ? 'bg-indigo-600 text-white'
+                                : isTiedLeader
+                                  ? 'bg-amber-500 text-white'
+                                  : 'bg-indigo-100 text-indigo-700'
+                            }`}
+                          >
                             {index + 1}
                           </span>
-                          <span className="text-sm sm:text-base font-semibold text-gray-900 break-words min-w-0">
-                            {option.label}
-                          </span>
+                          <div className="min-w-0 flex flex-wrap items-center gap-2">
+                            <span className="text-sm sm:text-base font-semibold text-gray-900 break-words min-w-0">
+                              {option.label}
+                            </span>
+                            {isUserChoice && <Badge label="Your Vote" color="green" />}
+                            {isLeader && (
+                              <Badge
+                                label={results.isClosed ? 'Final Leader' : 'Leading Option'}
+                                color="indigo"
+                              />
+                            )}
+                            {isTiedLeader && <Badge label="Tie" color="yellow" />}
+                          </div>
                         </div>
 
                         <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pl-10 sm:pl-0">
                           <span className="text-xs font-semibold text-gray-700 bg-white border border-gray-200 px-2.5 py-1 rounded-full">
-                            {option.votes} vote{option.votes === 1 ? '' : 's'}
-                            {totalVotes > 0 ? ` (${voteShare}%)` : ''}
+                            {voteCount} vote{voteCount === 1 ? '' : 's'} ({voteShare}%)
                           </span>
 
                           {canVote && (
                             <Button
                               type="button"
                               size="sm"
-                              variant="outline"
-                              disabled={votePending}
+                              variant={isUserChoice ? 'secondary' : 'outline'}
+                              disabled={votePending || isUserChoice}
+                              aria-pressed={isUserChoice}
                               onClick={() => handleVote(option.id)}
                             >
-                              {isVotingThis ? 'Voting…' : 'Vote'}
+                              {isVotingThis
+                                ? selectedOptionId !== null
+                                  ? 'Switching…'
+                                  : 'Voting…'
+                                : isUserChoice
+                                  ? 'Selected ✓'
+                                  : selectedOptionId !== null
+                                    ? 'Switch Vote'
+                                    : 'Vote'}
                             </Button>
                           )}
                         </div>
                       </div>
 
-                      {totalVotes > 0 && (
+                      <div
+                        role="progressbar"
+                        aria-label={`${option.label} vote share`}
+                        aria-valuenow={voteShare}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="mt-3 h-2 w-full rounded-full bg-gray-200 overflow-hidden"
+                      >
                         <div
-                          className="mt-3 h-1.5 w-full rounded-full bg-gray-200 overflow-hidden"
-                          aria-hidden="true"
-                        >
-                          <div
-                            className="h-full rounded-full bg-indigo-500 transition-all duration-300"
-                            style={{ width: `${voteShare}%` }}
-                          />
-                        </div>
-                      )}
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isLeader
+                              ? 'bg-indigo-600'
+                              : isTiedLeader
+                                ? 'bg-amber-500'
+                                : 'bg-indigo-400'
+                          }`}
+                          style={{ width: `${voteShare}%` }}
+                        />
+                      </div>
 
                       <OptionPointsSection
                         decisionId={decision.id}
@@ -637,8 +829,80 @@ export default function DecisionDetailClient({
           />
         </div>
 
-        {/* Navigation / Metadata Sidebar */}
+        {/* Decision Insights & Navigation Sidebar */}
         <div className="space-y-4">
+          <section
+            aria-labelledby="decision-insights-heading"
+            className="bg-white border border-gray-200 rounded-xl p-5 space-y-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="decision-insights-heading" className="font-semibold text-gray-900 text-sm">
+                Decision Insights
+              </h3>
+              <Badge
+                label={results.isClosed ? 'Final Results' : 'Live Voting'}
+                color={results.isClosed ? 'gray' : 'green'}
+              />
+            </div>
+
+            <dl className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-3 py-1.5 border-b border-gray-100">
+                <dt className="text-gray-500">Voting status</dt>
+                <dd className="font-semibold text-gray-900">
+                  {results.isClosed
+                    ? 'Closed'
+                    : decision.status === 'voting'
+                      ? 'Open (Voting)'
+                      : 'Open'}
+                </dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-1.5 border-b border-gray-100">
+                <dt className="text-gray-500">Total votes</dt>
+                <dd className="font-semibold text-gray-900">{totalVotes}</dd>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-1.5 border-b border-gray-100">
+                <dt className="text-gray-500">Result state</dt>
+                <dd className="font-semibold text-gray-900">{results.statusHeadline}</dd>
+              </div>
+
+              <div className="py-1.5 border-b border-gray-100 space-y-1">
+                <dt className="text-gray-500">
+                  {results.resultState === 'tie' ? 'Tied top options' : 'Leading option'}
+                </dt>
+                <dd className="font-semibold text-gray-900 break-words">
+                  {results.resultState === 'no_votes'
+                    ? 'No votes yet'
+                    : results.resultState === 'tie'
+                      ? results.leadingOptions.map((opt) => `${opt.label} (${opt.votes})`).join(', ')
+                      : `${results.leadingOptions[0].label} (${results.leadingOptions[0].votes} vote${
+                          results.leadingOptions[0].votes === 1 ? '' : 's'
+                        }, ${results.leadingOptions[0].percentage}%)`}
+                </dd>
+              </div>
+
+              <div className="py-1 space-y-1">
+                <dt className="text-gray-500">Top-option margin</dt>
+                <dd className="font-semibold text-gray-900 break-words">
+                  {results.resultState === 'no_votes' || results.voteDifference === null
+                    ? '—'
+                    : results.resultState === 'tie'
+                      ? `0 votes (tied at ${results.topVoteCount})`
+                      : `+${results.voteDifference} vote${
+                          results.voteDifference === 1 ? '' : 's'
+                        }${results.runnerUpOption ? ` ahead of ${results.runnerUpOption.label}` : ''}`}
+                </dd>
+              </div>
+            </dl>
+
+            <p className="text-[11px] text-gray-400 leading-relaxed pt-1 border-t border-gray-100">
+              {results.isClosed
+                ? 'Voting is closed. Aggregate counts are finalized, and individual ballots remain private.'
+                : 'Secret ballot: one vote per member, switchable while open. Only you can see which option you selected; only aggregate counts are shared.'}
+            </p>
+          </section>
+
           <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-2.5">
             <h3 className="font-semibold text-gray-900 text-sm mb-2">Quick Navigation</h3>
             <Button

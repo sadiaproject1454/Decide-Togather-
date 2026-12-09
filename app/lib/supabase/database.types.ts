@@ -97,6 +97,7 @@ export type Database = {
           decision_id: number
           id: number
           label: string
+          legacy_votes?: number
           votes: number
         }
         Insert: {
@@ -104,6 +105,7 @@ export type Database = {
           decision_id: number
           id?: never
           label: string
+          legacy_votes?: number
           votes?: number
         }
         Update: {
@@ -111,6 +113,7 @@ export type Database = {
           decision_id?: number
           id?: never
           label?: string
+          legacy_votes?: number
           votes?: number
         }
         Relationships: [
@@ -119,6 +122,79 @@ export type Database = {
             columns: ["decision_id"]
             isOneToOne: false
             referencedRelation: "decisions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      decision_votes: {
+        Row: {
+          created_at: string
+          decision_id: number
+          id: number
+          option_id: number
+          updated_at: string
+          user_id: string
+          workspace_id: number
+        }
+        Insert: {
+          created_at?: string
+          decision_id: number
+          id?: never
+          option_id: number
+          updated_at?: string
+          user_id: string
+          workspace_id: number
+        }
+        Update: {
+          created_at?: string
+          decision_id?: number
+          id?: never
+          option_id?: number
+          updated_at?: string
+          user_id?: string
+          workspace_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "decision_votes_decision_id_fkey"
+            columns: ["decision_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_votes_decision_workspace_fkey"
+            columns: ["decision_id", "workspace_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id", "workspace_id"]
+          },
+          {
+            foreignKeyName: "decision_votes_option_decision_fkey"
+            columns: ["option_id", "decision_id"]
+            isOneToOne: false
+            referencedRelation: "decision_options"
+            referencedColumns: ["id", "decision_id"]
+          },
+          {
+            foreignKeyName: "decision_votes_option_id_fkey"
+            columns: ["option_id"]
+            isOneToOne: false
+            referencedRelation: "decision_options"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_votes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_votes_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
             referencedColumns: ["id"]
           },
         ]
@@ -436,6 +512,17 @@ export type Database = {
           role: string;
           user_id: string;
           workspace_id: number;
+        }[];
+      };
+      cast_decision_vote: {
+        Args: { p_option_id: number };
+        Returns: {
+          decision_id: number;
+          option_id: number;
+          option_votes: number;
+          previous_option_id: number | null;
+          total_votes: number;
+          vote_changed: boolean;
         }[];
       };
       get_workspace_invitation_summary: {

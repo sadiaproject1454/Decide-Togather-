@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/app/lib/supabase/server';
-import { requireUser } from '@/app/lib/auth';
+import { requireUser, verifyCallerIsWorkspaceAdmin } from '@/app/lib/auth';
 import type { DecisionStatus } from '@/app/lib/types';
 
 export interface DecisionActionState {
@@ -14,8 +14,12 @@ export interface DecisionActionState {
 export interface VoteActionState {
   error?: string;
   success?: string;
+  decisionId?: number;
   optionId?: number;
-  votes?: number;
+  optionVotes?: number;
+  totalVotes?: number;
+  previousOptionId?: number | null;
+  voteChanged?: boolean;
 }
 
 const VALID_STATUSES: DecisionStatus[] = ['open', 'voting', 'closed'];
@@ -145,10 +149,10 @@ export async function updateDecisionAction(
   _prevState: DecisionActionState | undefined,
   formData: FormData
 ): Promise<DecisionActionState> {
-  await requireUser();
+  const user = await requireUser();
 
   const decisionId = Number(formData.get('decisionId'));
-  if (!Number.isInteger(decisionId) || decisionId <= 0) {
+  if (!Number.isSafeInteger(decisionId) || decisionId <= 0) {
     return { error: 'Invalid decision ID.' };
   }
 
@@ -161,7 +165,7 @@ export async function updateDecisionAction(
     if (!label) continue;
     const parsedId = Number(rawOptionIds[i]);
     pairedOptions.push({
-      id: Number.isInteger(parsedId) && parsedId > 0 ? parsedId : null,
+      id: Number.isSafeInteger(parsedId) && parsedId > 0 ? parsedId : null,
       label,
     });
   }
@@ -179,6 +183,37 @@ export async function updateDecisionAction(
   }
 
   const supabase = await createClient();
+
+  const { data: existingDecision, error: fetchErr } = await supabase
+    .from('decisions')
+    .select('id, workspace_id, status')
+    .eq('id', decisionId)
+    .maybeSingle();
+
+  if (fetchErr || !existingDecision) {
+    return { error: 'Decision not found or you do not have permission to edit it.' };
+  }
+
+  // Only workspace owners/admins may close or reopen a decision
+  const statusCrossesClosed =
+    (existingDecision.status !== 'closed' && parsed.status === 'closed') ||
+    (existingDecision.status === 'closed' && parsed.status !== 'closed');
+
+  if (statusCrossesClosed) {
+    const authz = await verifyCallerIsWorkspaceAdmin(
+      supabase,
+      existingDecision.workspace_id,
+      user.id
+    );
+    if (!authz.ownerId || !authz.isAdmin) {
+      return {
+        error:
+          parsed.status === 'closed'
+            ? 'Only workspace owners or admins can close a decision.'
+            : 'Only workspace owners or admins can reopen a closed decision.',
+      };
+    }
+  }
 
   // Update the decision row (RLS ensures only creator or workspace admin can update)
   const { data: updatedDecision, error: updateError } = await supabase
@@ -301,9 +336,8 @@ export async function deleteDecisionAction(
 }
 
 /**
- * Records a vote (+1) on an option belonging to an open/voting decision
- * using the existing SECURITY INVOKER increment_option_vote RPC so PostgreSQL
- * RLS continues enforcing workspace membership.
+ * Casts or switches the authenticated user's single vote on an unclosed decision
+ * via the atomic SECURITY DEFINER cast_decision_vote(p_option_id) RPC.
  */
 export async function voteDecisionOptionAction(
   _prevState: VoteActionState | undefined,
@@ -348,24 +382,135 @@ export async function voteDecisionOptionAction(
     return { error: 'Voting is closed for this decision.' };
   }
 
-  const { data: updatedVotes, error: voteError } = await supabase.rpc('increment_option_vote', {
+  const { data: rpcRows, error: voteError } = await supabase.rpc('cast_decision_vote', {
     p_option_id: optionRow.id,
   });
 
-  if (voteError || typeof updatedVotes !== 'number') {
+  if (voteError) {
+    const code = voteError.code ?? '';
+    const msg = voteError.message ?? '';
+
+    if (msg.includes('Voting is closed')) {
+      return { error: 'Voting is closed for this decision.' };
+    }
+    if (
+      code === '42501' ||
+      msg.includes('member of this workspace') ||
+      msg.includes('Authentication required')
+    ) {
+      return { error: 'You do not have permission to vote in this workspace.' };
+    }
+    if (code === 'P0002' || msg.includes('not found')) {
+      return { error: 'Decision option not found or voting is unavailable.' };
+    }
     return {
       error: 'Could not record your vote. Make sure you belong to this workspace.',
     };
   }
 
+  const voteResult = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  if (
+    !voteResult ||
+    typeof voteResult.decision_id !== 'number' ||
+    typeof voteResult.option_id !== 'number' ||
+    typeof voteResult.option_votes !== 'number' ||
+    typeof voteResult.total_votes !== 'number' ||
+    typeof voteResult.vote_changed !== 'boolean'
+  ) {
+    return { error: 'Could not verify the recorded vote result.' };
+  }
+
+  revalidatePath('/dashboard');
+  revalidatePath('/decisions');
+  revalidatePath(`/decisions/${voteResult.decision_id}`);
+  revalidatePath(`/workspaces/${parentDecision.workspace_id}`);
+
+  const previousOptionId =
+    typeof voteResult.previous_option_id === 'number'
+      ? voteResult.previous_option_id
+      : null;
+
+  let successMessage: string;
+  if (!voteResult.vote_changed) {
+    successMessage = `Your vote for "${optionRow.label}" is already recorded.`;
+  } else if (previousOptionId !== null) {
+    successMessage = `Vote switched to "${optionRow.label}".`;
+  } else {
+    successMessage = `Vote recorded for "${optionRow.label}".`;
+  }
+
+  return {
+    success: successMessage,
+    decisionId: voteResult.decision_id,
+    optionId: voteResult.option_id,
+    optionVotes: voteResult.option_votes,
+    totalVotes: voteResult.total_votes,
+    previousOptionId,
+    voteChanged: voteResult.vote_changed,
+  };
+}
+
+/**
+ * Closes an open or voting decision so voting is disabled while final vote counts
+ * remain preserved. Restricted strictly to verified Workspace Owners/Admins.
+ */
+export async function closeDecisionAction(
+  _prevState: DecisionActionState | undefined,
+  formData: FormData
+): Promise<DecisionActionState> {
+  const user = await requireUser();
+
+  const decisionId = Number(formData.get('decisionId'));
+  if (!Number.isSafeInteger(decisionId) || decisionId <= 0) {
+    return { error: 'Invalid decision ID.' };
+  }
+
+  const supabase = await createClient();
+
+  const { data: existingDecision, error: fetchErr } = await supabase
+    .from('decisions')
+    .select('id, workspace_id, title, status')
+    .eq('id', decisionId)
+    .maybeSingle();
+
+  if (fetchErr || !existingDecision) {
+    return { error: 'Decision not found or you do not have access to this workspace.' };
+  }
+
+  const authz = await verifyCallerIsWorkspaceAdmin(
+    supabase,
+    existingDecision.workspace_id,
+    user.id
+  );
+  if (!authz.ownerId || !authz.isAdmin) {
+    return { error: 'Only workspace owners or admins can close decisions.' };
+  }
+
+  if (existingDecision.status === 'closed') {
+    return { error: 'This decision is already closed.' };
+  }
+
+  const { data: closedDecision, error: updateError } = await supabase
+    .from('decisions')
+    .update({ status: 'closed' })
+    .eq('id', existingDecision.id)
+    .eq('workspace_id', existingDecision.workspace_id)
+    .select('id, workspace_id, title')
+    .maybeSingle();
+
+  if (updateError) {
+    return { error: 'Could not close this decision. Please check your permissions.' };
+  }
+  if (!closedDecision) {
+    return { error: 'Decision not found or you do not have permission to close it.' };
+  }
+
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
-  revalidatePath(`/workspaces/${parentDecision.workspace_id}`);
+  revalidatePath(`/workspaces/${closedDecision.workspace_id}`);
 
   return {
-    success: `Vote recorded for "${optionRow.label}".`,
-    optionId: optionRow.id,
-    votes: updatedVotes,
+    success: `"${closedDecision.title}" is now closed. Final vote counts are preserved and voting is disabled.`,
   };
 }
