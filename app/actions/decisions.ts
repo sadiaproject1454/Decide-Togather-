@@ -403,8 +403,14 @@ export async function voteDecisionOptionAction(
     if (code === 'P0002' || msg.includes('not found')) {
       return { error: 'Decision option not found or voting is unavailable.' };
     }
+
+    console.error('[voteDecisionOptionAction] Voting RPC failed', {
+      operation: 'cast_decision_vote',
+      code: code || 'UNKNOWN',
+    });
+
     return {
-      error: 'Could not record your vote. Make sure you belong to this workspace.',
+      error: 'Unable to record your vote right now. Please try again.',
     };
   }
 
@@ -417,6 +423,10 @@ export async function voteDecisionOptionAction(
     typeof voteResult.total_votes !== 'number' ||
     typeof voteResult.vote_changed !== 'boolean'
   ) {
+    console.error('[voteDecisionOptionAction] Invalid RPC response shape', {
+      operation: 'cast_decision_vote',
+      code: 'INVALID_RESPONSE',
+    });
     return { error: 'Could not verify the recorded vote result.' };
   }
 
