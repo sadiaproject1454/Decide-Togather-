@@ -15,17 +15,21 @@ import { Badge, StatusBadge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
 import { computeDecisionResults } from '@/app/lib/decision-results';
 import type {
+  ActionItem,
+  ActionItemAssigneeOption,
   DecisionFinalizationItem,
   DecisionItem,
   DecisionOptionPointItem,
   DecisionStatus,
   EvidenceItem,
 } from '@/app/lib/types';
+import ActionItemsSection from './ActionItemsSection';
 import EvidenceSection from './EvidenceSection';
 import OptionPointsSection from './OptionPointsSection';
 
 interface Props {
   decision: DecisionItem;
+  currentUserId: string;
   workspaceName: string;
   creatorName: string;
   canManage: boolean;
@@ -37,6 +41,9 @@ interface Props {
   finalizationLoadError: string | null;
   evidence: EvidenceItem[];
   optionPoints: DecisionOptionPointItem[];
+  actionItems: ActionItem[];
+  actionItemsLoadError: string | null;
+  workspaceAssignees: ActionItemAssigneeOption[];
 }
 
 interface EditableOption {
@@ -164,6 +171,7 @@ function formatDateTime(isoString: string): string {
 
 export default function DecisionDetailClient({
   decision,
+  currentUserId,
   workspaceName,
   creatorName,
   canManage,
@@ -175,6 +183,9 @@ export default function DecisionDetailClient({
   finalizationLoadError,
   evidence,
   optionPoints,
+  actionItems,
+  actionItemsLoadError,
+  workspaceAssignees,
 }: Props) {
   const router = useRouter();
   const [mode, setMode] = useState<
@@ -1235,6 +1246,15 @@ export default function DecisionDetailClient({
             decisionId={decision.id}
             workspaceId={decision.workspace_id}
             evidence={evidence}
+          />
+
+          <ActionItemsSection
+            decisionId={decision.id}
+            currentUserId={currentUserId}
+            isWorkspaceAdmin={isWorkspaceAdmin}
+            actionItems={actionItems}
+            loadError={actionItemsLoadError}
+            assignees={workspaceAssignees}
           />
 
           {pastFinalizations.length > 0 && (

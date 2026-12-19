@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { DEFAULT_AUTH_REDIRECT, getSafeRedirectPath } from '@/app/lib/redirect';
 import type { Database } from './database.types';
 
-const PROTECTED_PREFIXES = ['/dashboard', '/workspaces', '/decisions', '/profile', '/settings'];
+const PROTECTED_PREFIXES = ['/dashboard', '/workspaces', '/decisions', '/tasks', '/profile', '/settings'];
 const AUTH_ROUTES = ['/login', '/signup'];
 
 /**

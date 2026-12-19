@@ -22,6 +22,7 @@ export default function Sidebar({ user, workspaces }: SidebarProps) {
     { label: 'Dashboard', href: '/dashboard', icon: '🏠' },
     { label: 'Workspaces', href: '/workspaces', icon: '🗂️', matchPrefix: '/workspaces' },
     { label: 'Decisions', href: '/decisions', icon: '🗳️' },
+    { label: 'Action Items', href: '/tasks', icon: '✅' },
     { label: 'Profile', href: '/profile', icon: '👤' },
   ];
 

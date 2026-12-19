@@ -138,6 +138,9 @@ async function DashboardContent() {
                 <Button href="/decisions/new" variant="primary" size="sm" fullWidth>
                   + Create Decision
                 </Button>
+                <Button href="/tasks" variant="secondary" size="sm" fullWidth>
+                  ✅ View Action Items
+                </Button>
                 <Button href="/profile" variant="secondary" size="sm" fullWidth>
                   👤 Edit Profile
                 </Button>

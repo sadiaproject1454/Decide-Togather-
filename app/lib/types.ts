@@ -124,6 +124,41 @@ export interface EvidenceItem {
 
 export type OptionPointType = 'pro' | 'con';
 
+export type ActionItemPriority = 'low' | 'medium' | 'high';
+export type ActionItemStatus = 'todo' | 'in_progress' | 'completed';
+
+export interface ActionItemAssigneeOption {
+  user_id: string;
+  workspace_id: number;
+  full_name: string;
+  email: string;
+  role: WorkspaceRole;
+  isOwner: boolean;
+}
+
+export interface ActionItem {
+  id: number;
+  workspace_id: number;
+  workspaceName: string;
+  decision_id: number;
+  decisionTitle: string;
+  decisionStatus: DecisionStatus;
+  title: string;
+  description: string;
+  assigned_to: string | null;
+  assigneeName: string | null;
+  priority: ActionItemPriority;
+  status: ActionItemStatus;
+  due_date: string | null;
+  created_by: string | null;
+  creatorName: string;
+  created_at: string;
+  updated_at: string;
+  canEditDetails: boolean;
+  canUpdateStatus: boolean;
+  canDelete: boolean;
+}
+
 export interface DecisionOptionPointItem {
   id: number;
   decision_id: number;

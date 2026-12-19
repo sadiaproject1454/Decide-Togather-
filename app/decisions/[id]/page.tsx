@@ -29,6 +29,7 @@ async function DecisionDetailContent({
     <AuthenticatedShell>
       <DecisionDetailClient
         decision={data.decision}
+        currentUserId={currentUser.id}
         workspaceName={data.workspaceName}
         creatorName={data.creatorName}
         canManage={data.canManage}
@@ -40,6 +41,9 @@ async function DecisionDetailContent({
         finalizationLoadError={data.finalizationLoadError}
         evidence={data.evidence}
         optionPoints={data.optionPoints}
+        actionItems={data.actionItems}
+        actionItemsLoadError={data.actionItemsLoadError}
+        workspaceAssignees={data.workspaceAssignees}
       />
     </AuthenticatedShell>
   );
