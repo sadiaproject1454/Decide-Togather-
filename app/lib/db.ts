@@ -1,12 +1,17 @@
 import { createClient } from '@/app/lib/supabase/server';
 import { hashInvitationToken, parseRawInvitationToken } from '@/app/lib/invitations';
 import { computeActionItemsProgress } from '@/app/lib/action-items';
+import {
+  ACTIVITY_TYPE_META,
+  normalizeDecisionActivityType,
+} from '@/app/lib/decision-history';
 import type {
   ActionItem,
   ActionItemAssigneeOption,
   ActionItemPriority,
   ActionItemStatus,
   ActionItemsProgressSummary,
+  DecisionActivityItem,
   DecisionFinalizationItem,
   DecisionItem,
   DecisionOptionPointItem,
@@ -368,7 +373,8 @@ export async function getAllUserDecisions(): Promise<DecisionItem[]> {
 
 export async function getDecisionDetails(
   decisionId: number,
-  currentUserId?: string
+  currentUserId?: string,
+  options: { activityLimit?: number | null } = { activityLimit: 6 }
 ): Promise<{
   decision: DecisionItem;
   workspaceName: string;
@@ -385,6 +391,8 @@ export async function getDecisionDetails(
   actionItems: ActionItem[];
   actionItemsLoadError: string | null;
   workspaceAssignees: ActionItemAssigneeOption[];
+  activities: DecisionActivityItem[];
+  activitiesLoadError: string | null;
 } | null> {
   const supabase = await createClient();
 
@@ -421,6 +429,13 @@ export async function getDecisionDetails(
     }
   }
 
+  const activityLimit =
+    options.activityLimit === null
+      ? 500
+      : typeof options.activityLimit === 'number' && options.activityLimit > 0
+        ? options.activityLimit
+        : 6;
+
   const [
     { data: evidenceRows },
     { data: pointRows },
@@ -428,6 +443,7 @@ export async function getDecisionDetails(
     finalizationsRes,
     actionItemsRes,
     workspaceMembersRes,
+    activitiesRes,
   ] = await Promise.all([
     supabase
       .from('evidence')
@@ -464,6 +480,14 @@ export async function getDecisionDetails(
       .select('user_id, role, users(id, full_name, email)')
       .eq('workspace_id', data.workspace_id)
       .order('joined_at', { ascending: true }),
+    supabase
+      .from('decision_activities')
+      .select('*')
+      .eq('decision_id', decisionId)
+      .eq('workspace_id', data.workspace_id)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(activityLimit),
   ]);
 
   let userVotedOptionId: number | null = null;
@@ -642,6 +666,89 @@ export async function getDecisionDetails(
     });
   }
 
+  let activitiesLoadError: string | null = null;
+  let activities: DecisionActivityItem[] = [];
+
+  if (activitiesRes.error) {
+    activitiesLoadError = isMissingRelationError(
+      activitiesRes.error,
+      'decision_activities'
+    )
+      ? 'Activity timeline requires migration 20261219000003_decision_activities.sql to be applied in Supabase.'
+      : 'Unable to load decision activity history right now.';
+  } else {
+    const rawActivities = activitiesRes.data ?? [];
+    const activityMemberMap = new Map(workspaceAssignees.map((m) => [m.user_id, m]));
+    const activityUserIds = Array.from(
+      new Set(
+        rawActivities
+          .flatMap((row) => {
+            const meta =
+              row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+                ? (row.metadata as Record<string, unknown>)
+                : {};
+            const assignedTo =
+              typeof meta.assigned_to === 'string' ? meta.assigned_to : null;
+            return [row.actor_id, assignedTo];
+          })
+          .filter(
+            (id): id is string =>
+              typeof id === 'string' &&
+              id.length > 0 &&
+              !activityMemberMap.has(id)
+          )
+      )
+    );
+
+    const activityExtraUsers = new Map<string, { full_name: string; email: string }>();
+    if (activityUserIds.length > 0) {
+      const { data: extraRows } = await supabase
+        .from('users')
+        .select('id, full_name, email')
+        .in('id', activityUserIds);
+      for (const u of extraRows ?? []) {
+        activityExtraUsers.set(u.id, { full_name: u.full_name, email: u.email });
+      }
+    }
+
+    const resolveActivityUser = (userId: string | null, fallback: string): string => {
+      if (!userId) return fallback;
+      const member = activityMemberMap.get(userId);
+      if (member) return member.full_name;
+      const extra = activityExtraUsers.get(userId);
+      const trimmed = extra?.full_name?.trim();
+      if (trimmed) return trimmed;
+      if (isWorkspaceAdmin && extra?.email) return extra.email;
+      return fallback;
+    };
+
+    activities = rawActivities.map((row) => {
+      const activityType = normalizeDecisionActivityType(row.activity_type);
+      const meta =
+        row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+          ? (row.metadata as Record<string, unknown>)
+          : {};
+      const assignedTo =
+        typeof meta.assigned_to === 'string' ? meta.assigned_to : null;
+
+      return {
+        id: row.id,
+        workspace_id: row.workspace_id,
+        decision_id: row.decision_id,
+        actor_id: row.actor_id,
+        actorName: resolveActivityUser(row.actor_id, 'Former Member'),
+        activity_type: activityType,
+        category: ACTIVITY_TYPE_META[activityType].category,
+        summary: row.summary,
+        metadata: meta,
+        assignedMemberName: assignedTo
+          ? resolveActivityUser(assignedTo, 'Former Member')
+          : null,
+        created_at: row.created_at,
+      };
+    });
+  }
+
   return {
     decision: {
       id: data.id,
@@ -669,6 +776,8 @@ export async function getDecisionDetails(
     actionItems,
     actionItemsLoadError,
     workspaceAssignees,
+    activities,
+    activitiesLoadError,
   };
 }
 

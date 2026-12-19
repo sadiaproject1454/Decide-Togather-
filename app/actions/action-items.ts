@@ -76,6 +76,7 @@ function revalidateActionItemPaths(decisionId: number, workspaceId: number) {
   revalidatePath('/tasks');
   revalidatePath('/dashboard');
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${workspaceId}`);
 }
 

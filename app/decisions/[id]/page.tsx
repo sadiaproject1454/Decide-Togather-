@@ -44,6 +44,8 @@ async function DecisionDetailContent({
         actionItems={data.actionItems}
         actionItemsLoadError={data.actionItemsLoadError}
         workspaceAssignees={data.workspaceAssignees}
+        recentActivities={data.activities}
+        activitiesLoadError={data.activitiesLoadError}
       />
     </AuthenticatedShell>
   );

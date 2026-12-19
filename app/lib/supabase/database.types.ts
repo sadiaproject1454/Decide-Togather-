@@ -93,6 +93,68 @@ export type Database = {
           },
         ]
       }
+      decision_activities: {
+        Row: {
+          activity_type: string
+          actor_id: string | null
+          created_at: string
+          decision_id: number
+          id: number
+          metadata: Json
+          summary: string
+          workspace_id: number
+        }
+        Insert: {
+          activity_type: string
+          actor_id?: string | null
+          created_at?: string
+          decision_id: number
+          id?: never
+          metadata?: Json
+          summary: string
+          workspace_id: number
+        }
+        Update: {
+          activity_type?: string
+          actor_id?: string | null
+          created_at?: string
+          decision_id?: number
+          id?: never
+          metadata?: Json
+          summary?: string
+          workspace_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "decision_activities_actor_id_fkey"
+            columns: ["actor_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_activities_decision_id_fkey"
+            columns: ["decision_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_activities_decision_workspace_fkey"
+            columns: ["decision_id", "workspace_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id", "workspace_id"]
+          },
+          {
+            foreignKeyName: "decision_activities_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       decision_finalizations: {
         Row: {
           created_at: string

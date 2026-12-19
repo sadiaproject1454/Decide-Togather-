@@ -322,6 +322,7 @@ export async function updateDecisionAction(
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${updatedDecision.workspace_id}`);
 
   return { success: 'Decision updated successfully.' };
@@ -459,6 +460,7 @@ export async function voteDecisionOptionAction(
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${voteResult.decision_id}`);
+  revalidatePath(`/decisions/${voteResult.decision_id}/history`);
   revalidatePath(`/workspaces/${parentDecision.workspace_id}`);
 
   const previousOptionId =
@@ -544,6 +546,7 @@ export async function closeDecisionAction(
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${closedDecision.workspace_id}`);
 
   return {
@@ -650,6 +653,7 @@ export async function finalizeDecisionAction(
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${existingDecision.workspace_id}`);
 
   return {
@@ -749,6 +753,7 @@ export async function reopenDecisionAction(
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${existingDecision.workspace_id}`);
 
   return {

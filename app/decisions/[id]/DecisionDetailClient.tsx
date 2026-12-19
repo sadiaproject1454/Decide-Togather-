@@ -13,10 +13,15 @@ import {
 } from '@/app/actions/decisions';
 import { Badge, StatusBadge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
+import {
+  ACTIVITY_TYPE_META,
+  formatActivityTimestamp,
+} from '@/app/lib/decision-history';
 import { computeDecisionResults } from '@/app/lib/decision-results';
 import type {
   ActionItem,
   ActionItemAssigneeOption,
+  DecisionActivityItem,
   DecisionFinalizationItem,
   DecisionItem,
   DecisionOptionPointItem,
@@ -44,6 +49,8 @@ interface Props {
   actionItems: ActionItem[];
   actionItemsLoadError: string | null;
   workspaceAssignees: ActionItemAssigneeOption[];
+  recentActivities: DecisionActivityItem[];
+  activitiesLoadError: string | null;
 }
 
 interface EditableOption {
@@ -186,6 +193,8 @@ export default function DecisionDetailClient({
   actionItems,
   actionItemsLoadError,
   workspaceAssignees,
+  recentActivities,
+  activitiesLoadError,
 }: Props) {
   const router = useRouter();
   const [mode, setMode] = useState<
@@ -413,6 +422,13 @@ export default function DecisionDetailClient({
                 {isReopened && <Badge label="Reopened" color="yellow" />}
               </>
             )}
+            <Button
+              href={`/decisions/${decision.id}/history`}
+              variant="outline"
+              size="sm"
+            >
+              📜 History &amp; Review
+            </Button>
           </div>
         </div>
 
@@ -1387,8 +1403,63 @@ export default function DecisionDetailClient({
             </p>
           </section>
 
+          <section
+            aria-labelledby="recent-activity-preview-heading"
+            className="bg-white border border-gray-200 rounded-xl p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="recent-activity-preview-heading" className="font-semibold text-gray-900 text-sm">
+                Recent Activity
+              </h3>
+              <Link
+                href={`/decisions/${decision.id}/history`}
+                className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+              >
+                Full history →
+              </Link>
+            </div>
+
+            {activitiesLoadError ? (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {activitiesLoadError}
+              </p>
+            ) : recentActivities.length === 0 ? (
+              <p className="text-xs text-gray-400">No recorded activity yet.</p>
+            ) : (
+              <ul className="space-y-2.5">
+                {recentActivities.slice(0, 5).map((act) => {
+                  const meta = ACTIVITY_TYPE_META[act.activity_type];
+                  return (
+                    <li
+                      key={act.id}
+                      className="text-xs border-b border-gray-100 last:border-b-0 pb-2 last:pb-0 space-y-0.5"
+                    >
+                      <p className="text-gray-800 break-words">
+                        <span className="mr-1" aria-hidden="true">
+                          {meta.icon}
+                        </span>
+                        <span className="font-medium">{act.actorName}:</span> {act.summary}
+                      </p>
+                      <p className="text-[11px] text-gray-400">
+                        {formatActivityTimestamp(act.created_at)}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
           <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-2.5">
             <h3 className="font-semibold text-gray-900 text-sm mb-2">Quick Navigation</h3>
+            <Button
+              href={`/decisions/${decision.id}/history`}
+              variant="outline"
+              size="sm"
+              fullWidth
+            >
+              📜 History &amp; Review
+            </Button>
             <Button
               href={`/decisions/new?workspaceId=${decision.workspace_id}`}
               variant="outline"

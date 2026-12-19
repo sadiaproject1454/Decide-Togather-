@@ -85,6 +85,7 @@ export async function createEvidenceAction(
   }
 
   revalidatePath(`/decisions/${decision.id}`);
+  revalidatePath(`/decisions/${decision.id}/history`);
   revalidatePath(`/workspaces/${decision.workspace_id}`);
 
   return {
@@ -141,6 +142,7 @@ export async function updateEvidenceAction(
   }
 
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${updated.workspace_id}`);
 
   return {
@@ -183,6 +185,7 @@ export async function deleteEvidenceAction(
   }
 
   revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/decisions/${decisionId}/history`);
   revalidatePath(`/workspaces/${deleted.workspace_id}`);
 
   return {

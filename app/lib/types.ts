@@ -159,6 +159,56 @@ export interface WorkspaceActionItemsProgress {
   progress: ActionItemsProgressSummary;
 }
 
+export type DecisionActivityType =
+  | 'decision_created'
+  | 'decision_updated'
+  | 'status_changed'
+  | 'option_added'
+  | 'option_updated'
+  | 'option_removed'
+  | 'evidence_added'
+  | 'evidence_updated'
+  | 'evidence_removed'
+  | 'option_point_added'
+  | 'option_point_updated'
+  | 'option_point_removed'
+  | 'decision_finalized'
+  | 'decision_reopened'
+  | 'action_item_created'
+  | 'action_item_updated'
+  | 'action_item_completed'
+  | 'action_item_removed';
+
+export type DecisionActivityCategory =
+  | 'decision'
+  | 'options'
+  | 'evidence'
+  | 'points'
+  | 'finalization'
+  | 'tasks';
+
+export interface DecisionActivityItem {
+  id: number;
+  workspace_id: number;
+  decision_id: number;
+  actor_id: string | null;
+  actorName: string;
+  activity_type: DecisionActivityType;
+  category: DecisionActivityCategory;
+  summary: string;
+  metadata: Record<string, unknown>;
+  assignedMemberName?: string | null;
+  created_at: string;
+}
+
+export interface DecisionActivityMemberSummary {
+  actorKey: string;
+  actorId: string | null;
+  actorName: string;
+  eventCount: number;
+  latestAt: string;
+}
+
 export interface ActionItemAssigneeOption {
   user_id: string;
   workspace_id: number;
