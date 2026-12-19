@@ -1,13 +1,16 @@
 import React from 'react';
 import Link from 'next/link';
 import type { DecisionItem } from '@/app/lib/types';
-import { StatusBadge } from './Badge';
+import { Badge, StatusBadge } from './Badge';
 
 interface DecisionCardProps {
   decision: DecisionItem;
 }
 
 export default function DecisionCard({ decision }: DecisionCardProps) {
+  const isFinalized =
+    decision.status === 'closed' && Boolean(decision.activeFinalization);
+
   return (
     <Link
       href={`/decisions/${decision.id}`}
@@ -17,12 +20,22 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
         <h3 className="text-sm font-semibold text-gray-900 group-hover:text-indigo-700 leading-snug">
           {decision.title}
         </h3>
-        <StatusBadge status={decision.status} />
+        {isFinalized ? (
+          <Badge label="Finalized" color="purple" />
+        ) : (
+          <StatusBadge status={decision.status} />
+        )}
       </div>
 
       <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-4 min-h-[2.25rem]">
         {decision.description || 'No description provided.'}
       </p>
+
+      {isFinalized && decision.activeFinalization && (
+        <div className="mb-3 rounded-lg bg-purple-50 border border-purple-100 px-2.5 py-1.5 text-xs text-purple-800 truncate">
+          Outcome: <span className="font-semibold">{decision.activeFinalization.selected_option_label}</span>
+        </div>
+      )}
 
       <div className="pt-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-400">
         <span>

@@ -3,7 +3,7 @@ import { connection } from 'next/server';
 import AuthenticatedShell from '@/app/components/AuthenticatedShell';
 import DecisionCard from '@/app/components/DecisionCard';
 import Button from '@/app/components/Button';
-import { StatusBadge } from '@/app/components/Badge';
+import { Badge, StatusBadge } from '@/app/components/Badge';
 import { requireUser } from '@/app/lib/auth';
 import { getAllUserDecisions, getUserWorkspaces } from '@/app/lib/db';
 
@@ -17,7 +17,12 @@ async function DecisionsContent() {
 
   const open = decisions.filter((d) => d.status === 'open');
   const voting = decisions.filter((d) => d.status === 'voting');
-  const closed = decisions.filter((d) => d.status === 'closed');
+  const finalized = decisions.filter(
+    (d) => d.status === 'closed' && Boolean(d.activeFinalization)
+  );
+  const closed = decisions.filter(
+    (d) => d.status === 'closed' && !d.activeFinalization
+  );
 
   return (
     <AuthenticatedShell>
@@ -61,6 +66,20 @@ async function DecisionsContent() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {open.map((d) => (
+                    <DecisionCard key={d.id} decision={d} />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {finalized.length > 0 && (
+              <section className="mb-8">
+                <div className="flex items-center gap-2 mb-4">
+                  <h2 className="font-semibold text-gray-900">Finalized</h2>
+                  <Badge label="Finalized" color="purple" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {finalized.map((d) => (
                     <DecisionCard key={d.id} decision={d} />
                   ))}
                 </div>

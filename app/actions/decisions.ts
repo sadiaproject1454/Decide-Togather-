@@ -194,6 +194,32 @@ export async function updateDecisionAction(
     return { error: 'Decision not found or you do not have permission to edit it.' };
   }
 
+  if (existingDecision.status === 'closed') {
+    const { data: activeFin, error: finErr } = await supabase
+      .from('decision_finalizations')
+      .select('id')
+      .eq('decision_id', existingDecision.id)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    const isMissingFinTable =
+      Boolean(finErr) &&
+      ((finErr?.code ?? '') === '42P01' ||
+        (finErr?.code ?? '') === 'PGRST205' ||
+        (finErr?.message ?? '').includes('decision_finalizations'));
+
+    if (finErr && !isMissingFinTable) {
+      return { error: 'Unable to verify finalization status right now. Please try again.' };
+    }
+
+    if (activeFin) {
+      return {
+        error:
+          'This decision is finalized. Reopen it first before editing its details or options.',
+      };
+    }
+  }
+
   // Only workspace owners/admins may close or reopen a decision
   const statusCrossesClosed =
     (existingDecision.status !== 'closed' && parsed.status === 'closed') ||
@@ -522,5 +548,210 @@ export async function closeDecisionAction(
 
   return {
     success: `"${closedDecision.title}" is now closed. Final vote counts are preserved and voting is disabled.`,
+  };
+}
+
+/**
+ * Formally finalizes a decision by recording the selected option and final
+ * explanation through the atomic SECURITY DEFINER finalize_decision RPC.
+ * Restricted strictly to Workspace Owners/Admins.
+ */
+export async function finalizeDecisionAction(
+  _prevState: DecisionActionState | undefined,
+  formData: FormData
+): Promise<DecisionActionState> {
+  const user = await requireUser();
+
+  const decisionId = Number(formData.get('decisionId'));
+  const selectedOptionId = Number(formData.get('selectedOptionId'));
+  const explanation = String(formData.get('explanation') ?? '').trim();
+
+  if (!Number.isSafeInteger(decisionId) || decisionId <= 0) {
+    return { error: 'Invalid decision ID.' };
+  }
+  if (!Number.isSafeInteger(selectedOptionId) || selectedOptionId <= 0) {
+    return { error: 'Please select the winning decision option.' };
+  }
+  if (explanation.length < 5) {
+    return { error: 'Final decision explanation must be at least 5 characters.' };
+  }
+  if (explanation.length > 2000) {
+    return { error: 'Final decision explanation must be 2000 characters or fewer.' };
+  }
+
+  const supabase = await createClient();
+
+  const { data: existingDecision, error: fetchErr } = await supabase
+    .from('decisions')
+    .select('id, workspace_id, title')
+    .eq('id', decisionId)
+    .maybeSingle();
+
+  if (fetchErr || !existingDecision) {
+    return { error: 'Decision not found or you do not have access to this workspace.' };
+  }
+
+  const authz = await verifyCallerIsWorkspaceAdmin(
+    supabase,
+    existingDecision.workspace_id,
+    user.id
+  );
+  if (!authz.ownerId || !authz.isAdmin) {
+    return { error: 'Only workspace owners or admins can finalize decisions.' };
+  }
+
+  const { data: rpcRows, error: rpcError } = await supabase.rpc('finalize_decision', {
+    p_decision_id: decisionId,
+    p_option_id: selectedOptionId,
+    p_explanation: explanation,
+  });
+
+  if (rpcError) {
+    const code = rpcError.code ?? '';
+    const msg = rpcError.message ?? '';
+
+    if (msg.includes('already finalized')) {
+      return {
+        error: 'This decision is already finalized. Reopen it before recording a new final decision.',
+      };
+    }
+    if (code === '42501') {
+      return { error: 'Only workspace owners or admins can finalize decisions.' };
+    }
+    if (code === 'P0002') {
+      return { error: 'Selected decision option was not found.' };
+    }
+    if (code === '22023') {
+      return { error: 'Please select a valid option and provide an explanation (5-2000 characters).' };
+    }
+    if (code === 'PGRST202' || code === '42883' || code === '42P01') {
+      return {
+        error:
+          'Decision finalization requires migration 20261219000001_decision_finalization.sql to be applied in Supabase.',
+      };
+    }
+
+    console.error('[finalizeDecisionAction] Finalize RPC failed', {
+      operation: 'finalize_decision',
+      code: code || 'UNKNOWN',
+    });
+    return { error: 'Unable to finalize this decision right now. Please try again.' };
+  }
+
+  const result = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  if (!result || typeof result.finalization_id !== 'number') {
+    console.error('[finalizeDecisionAction] Invalid RPC response payload', {
+      operation: 'finalize_decision',
+      code: 'INVALID_RESPONSE',
+    });
+    return { error: 'Could not verify the saved decision finalization.' };
+  }
+
+  revalidatePath('/dashboard');
+  revalidatePath('/decisions');
+  revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/workspaces/${existingDecision.workspace_id}`);
+
+  return {
+    success: `"${existingDecision.title}" finalized with "${result.selected_option_label}".`,
+  };
+}
+
+/**
+ * Reopens a closed/finalized decision for voting or open input while preserving
+ * all prior finalization details in decision_finalizations history.
+ * Restricted strictly to Workspace Owners/Admins.
+ */
+export async function reopenDecisionAction(
+  _prevState: DecisionActionState | undefined,
+  formData: FormData
+): Promise<DecisionActionState> {
+  const user = await requireUser();
+
+  const decisionId = Number(formData.get('decisionId'));
+  const reason = String(formData.get('reason') ?? '').trim();
+  const nextStatusRaw = String(formData.get('nextStatus') ?? 'voting').trim();
+  const nextStatus: 'open' | 'voting' = nextStatusRaw === 'open' ? 'open' : 'voting';
+
+  if (!Number.isSafeInteger(decisionId) || decisionId <= 0) {
+    return { error: 'Invalid decision ID.' };
+  }
+  if (reason.length < 5) {
+    return { error: 'Please provide a reason for reopening (at least 5 characters).' };
+  }
+  if (reason.length > 1000) {
+    return { error: 'Reopen reason must be 1000 characters or fewer.' };
+  }
+
+  const supabase = await createClient();
+
+  const { data: existingDecision, error: fetchErr } = await supabase
+    .from('decisions')
+    .select('id, workspace_id, title, status')
+    .eq('id', decisionId)
+    .maybeSingle();
+
+  if (fetchErr || !existingDecision) {
+    return { error: 'Decision not found or you do not have access to this workspace.' };
+  }
+
+  const authz = await verifyCallerIsWorkspaceAdmin(
+    supabase,
+    existingDecision.workspace_id,
+    user.id
+  );
+  if (!authz.ownerId || !authz.isAdmin) {
+    return { error: 'Only workspace owners or admins can reopen decisions.' };
+  }
+
+  const { data: rpcRows, error: rpcError } = await supabase.rpc('reopen_decision', {
+    p_decision_id: decisionId,
+    p_reason: reason,
+    p_next_status: nextStatus,
+  });
+
+  if (rpcError) {
+    const code = rpcError.code ?? '';
+    const msg = rpcError.message ?? '';
+
+    if (msg.includes('already open')) {
+      return { error: 'This decision is already open.' };
+    }
+    if (code === '42501') {
+      return { error: 'Only workspace owners or admins can reopen decisions.' };
+    }
+    if (code === '22023') {
+      return { error: 'Please provide a valid reopen reason (5-1000 characters).' };
+    }
+    if (code === 'PGRST202' || code === '42883' || code === '42P01') {
+      return {
+        error:
+          'Reopening finalized decisions requires migration 20261219000001_decision_finalization.sql to be applied in Supabase.',
+      };
+    }
+
+    console.error('[reopenDecisionAction] Reopen RPC failed', {
+      operation: 'reopen_decision',
+      code: code || 'UNKNOWN',
+    });
+    return { error: 'Unable to reopen this decision right now. Please try again.' };
+  }
+
+  const result = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  if (!result || typeof result.decision_id !== 'number') {
+    console.error('[reopenDecisionAction] Invalid RPC response payload', {
+      operation: 'reopen_decision',
+      code: 'INVALID_RESPONSE',
+    });
+    return { error: 'Could not verify the reopened decision state.' };
+  }
+
+  revalidatePath('/dashboard');
+  revalidatePath('/decisions');
+  revalidatePath(`/decisions/${decisionId}`);
+  revalidatePath(`/workspaces/${existingDecision.workspace_id}`);
+
+  return {
+    success: `"${existingDecision.title}" has been reopened (${nextStatus === 'voting' ? 'Voting' : 'Open'}). Previous finalization details remain preserved in history.`,
   };
 }

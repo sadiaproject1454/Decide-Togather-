@@ -1,6 +1,7 @@
 import { createClient } from '@/app/lib/supabase/server';
 import { hashInvitationToken, parseRawInvitationToken } from '@/app/lib/invitations';
 import type {
+  DecisionFinalizationItem,
   DecisionItem,
   DecisionOptionPointItem,
   DecisionStatus,
@@ -14,6 +15,129 @@ import type {
   WorkspaceRole,
   WorkspaceSummary,
 } from '@/app/lib/types';
+
+function isMissingRelationError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+  tableName: string
+): boolean {
+  if (!error) return false;
+  const code = error.code ?? '';
+  const msg = error.message ?? '';
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes(`relation "public.${tableName}" does not exist`) ||
+    msg.includes(`Could not find the table 'public.${tableName}'`)
+  );
+}
+
+async function fetchDecisionFinalizationsMap(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  decisionIds: number[],
+  {
+    activeOnly,
+    canSeeEmailsByWorkspace,
+  }: {
+    activeOnly: boolean;
+    canSeeEmailsByWorkspace?: Map<number, boolean>;
+  }
+): Promise<{
+  byDecisionId: Map<number, DecisionFinalizationItem[]>;
+  error: string | null;
+}> {
+  const byDecisionId = new Map<number, DecisionFinalizationItem[]>();
+  if (decisionIds.length === 0) {
+    return { byDecisionId, error: null };
+  }
+
+  let query = supabase
+    .from('decision_finalizations')
+    .select('*')
+    .in('decision_id', decisionIds)
+    .order('finalized_at', { ascending: false });
+
+  if (activeOnly) {
+    query = query.eq('is_active', true);
+  }
+
+  const { data: rows, error } = await query;
+
+  if (error) {
+    if (isMissingRelationError(error, 'decision_finalizations')) {
+      return { byDecisionId, error: null };
+    }
+    return {
+      byDecisionId,
+      error: 'Unable to verify finalization details right now.',
+    };
+  }
+
+  const finRows = rows ?? [];
+  if (finRows.length === 0) {
+    return { byDecisionId, error: null };
+  }
+
+  const userIds = Array.from(
+    new Set(
+      finRows
+        .flatMap((row) => [row.finalized_by, row.reopened_by])
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
+  );
+
+  const usersById = new Map<string, { full_name: string; email: string }>();
+  if (userIds.length > 0) {
+    const { data: userRows } = await supabase
+      .from('users')
+      .select('id, full_name, email')
+      .in('id', userIds);
+
+    for (const u of userRows ?? []) {
+      usersById.set(u.id, { full_name: u.full_name, email: u.email });
+    }
+  }
+
+  const formatActorName = (userId: string | null, workspaceId: number): string => {
+    if (!userId) return 'Former Admin';
+    const profile = usersById.get(userId);
+    const fullName = profile?.full_name?.trim();
+    if (fullName) return fullName;
+    if (canSeeEmailsByWorkspace?.get(workspaceId) && profile?.email) {
+      return profile.email;
+    }
+    return 'Workspace Admin';
+  };
+
+  for (const row of finRows) {
+    const item: DecisionFinalizationItem = {
+      id: row.id,
+      workspace_id: row.workspace_id,
+      decision_id: row.decision_id,
+      selected_option_id: row.selected_option_id,
+      selected_option_label: row.selected_option_label,
+      explanation: row.explanation,
+      finalized_by: row.finalized_by,
+      finalizedByName: formatActorName(row.finalized_by, row.workspace_id),
+      finalized_at: row.finalized_at,
+      is_active: row.is_active,
+      reopened_at: row.reopened_at,
+      reopened_by: row.reopened_by,
+      reopenedByName: row.reopened_by
+        ? formatActorName(row.reopened_by, row.workspace_id)
+        : null,
+      reopen_reason: row.reopen_reason,
+    };
+
+    const existing = byDecisionId.get(row.decision_id);
+    if (existing) {
+      existing.push(item);
+    } else {
+      byDecisionId.set(row.decision_id, [item]);
+    }
+  }
+
+  return { byDecisionId, error: null };
+}
 
 export async function getUserWorkspaces(currentUserId?: string): Promise<WorkspaceSummary[]> {
   const supabase = await createClient();
@@ -92,6 +216,23 @@ export async function getWorkspaceDetails(
       .order('joined_at', { ascending: true }),
   ]);
 
+  const isCurrentOwner = currentUserId ? ws.owner_id === currentUserId : false;
+  const canViewMemberEmails =
+    isCurrentOwner ||
+    Boolean(
+      currentUserId &&
+        (membersData ?? []).some(
+          (row) => row.user_id === currentUserId && row.role === 'admin'
+        )
+    );
+
+  const decisionIds = (decisionsData ?? []).map((d) => d.id);
+  const { byDecisionId: activeFinalizationsByDecision } =
+    await fetchDecisionFinalizationsMap(supabase, decisionIds, {
+      activeOnly: true,
+      canSeeEmailsByWorkspace: new Map([[workspaceId, canViewMemberEmails]]),
+    });
+
   const decisions: DecisionItem[] = (decisionsData ?? []).map((d) => ({
     id: d.id,
     workspace_id: d.workspace_id,
@@ -102,17 +243,8 @@ export async function getWorkspaceDetails(
     deadline: d.deadline,
     created_at: d.created_at,
     options: (d.decision_options ?? []).sort((a, b) => a.id - b.id),
+    activeFinalization: activeFinalizationsByDecision.get(d.id)?.[0] ?? null,
   }));
-
-  const isCurrentOwner = currentUserId ? ws.owner_id === currentUserId : false;
-  const canViewMemberEmails =
-    isCurrentOwner ||
-    Boolean(
-      currentUserId &&
-        (membersData ?? []).some(
-          (row) => row.user_id === currentUserId && row.role === 'admin'
-        )
-    );
 
   const members: WorkspaceMemberItem[] = (membersData ?? [])
     .map((m) => {
@@ -182,6 +314,12 @@ export async function getAllUserDecisions(): Promise<DecisionItem[]> {
 
   if (error || !data) return [];
 
+  const decisionIds = data.map((d) => d.id);
+  const { byDecisionId: activeFinalizationsByDecision } =
+    await fetchDecisionFinalizationsMap(supabase, decisionIds, {
+      activeOnly: true,
+    });
+
   return data.map((d) => ({
     id: d.id,
     workspace_id: d.workspace_id,
@@ -192,6 +330,7 @@ export async function getAllUserDecisions(): Promise<DecisionItem[]> {
     deadline: d.deadline,
     created_at: d.created_at,
     options: (d.decision_options ?? []).sort((a, b) => a.id - b.id),
+    activeFinalization: activeFinalizationsByDecision.get(d.id)?.[0] ?? null,
   }));
 }
 
@@ -206,6 +345,9 @@ export async function getDecisionDetails(
   isWorkspaceAdmin: boolean;
   userVotedOptionId: number | null;
   userVoteLoadError: string | null;
+  activeFinalization: DecisionFinalizationItem | null;
+  finalizationHistory: DecisionFinalizationItem[];
+  finalizationLoadError: string | null;
   evidence: EvidenceItem[];
   optionPoints: DecisionOptionPointItem[];
 } | null> {
@@ -244,48 +386,49 @@ export async function getDecisionDetails(
     }
   }
 
-  const [{ data: evidenceRows }, { data: pointRows }, userVoteRes] = await Promise.all([
-    supabase
-      .from('evidence')
-      .select('*, users!evidence_created_by_fkey(full_name, email)')
-      .eq('decision_id', decisionId)
-      .eq('workspace_id', data.workspace_id)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('decision_option_points')
-      .select('*, users!decision_option_points_created_by_fkey(full_name, email)')
-      .eq('decision_id', decisionId)
-      .eq('workspace_id', data.workspace_id)
-      .order('created_at', { ascending: true }),
-    currentUserId
-      ? supabase
-          .from('decision_votes')
-          .select('option_id')
-          .eq('decision_id', decisionId)
-          .eq('user_id', currentUserId)
-          .maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
-  ]);
+  const [{ data: evidenceRows }, { data: pointRows }, userVoteRes, finalizationsRes] =
+    await Promise.all([
+      supabase
+        .from('evidence')
+        .select('*, users!evidence_created_by_fkey(full_name, email)')
+        .eq('decision_id', decisionId)
+        .eq('workspace_id', data.workspace_id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('decision_option_points')
+        .select('*, users!decision_option_points_created_by_fkey(full_name, email)')
+        .eq('decision_id', decisionId)
+        .eq('workspace_id', data.workspace_id)
+        .order('created_at', { ascending: true }),
+      currentUserId
+        ? supabase
+            .from('decision_votes')
+            .select('option_id')
+            .eq('decision_id', decisionId)
+            .eq('user_id', currentUserId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      fetchDecisionFinalizationsMap(supabase, [decisionId], {
+        activeOnly: false,
+        canSeeEmailsByWorkspace: new Map([[data.workspace_id, isWorkspaceAdmin]]),
+      }),
+    ]);
 
   let userVotedOptionId: number | null = null;
   let userVoteLoadError: string | null = null;
 
   if (userVoteRes.error) {
-    const code = userVoteRes.error.code ?? '';
-    const msg = userVoteRes.error.message ?? '';
-    const isPreMigrationMissingTable =
-      code === '42P01' ||
-      code === 'PGRST205' ||
-      msg.includes('relation "public.decision_votes" does not exist') ||
-      msg.includes("Could not find the table 'public.decision_votes'");
-
-    if (!isPreMigrationMissingTable) {
+    if (!isMissingRelationError(userVoteRes.error, 'decision_votes')) {
       userVoteLoadError =
         'Unable to verify your existing ballot right now. Aggregate results are shown below.';
     }
   } else if (typeof userVoteRes.data?.option_id === 'number') {
     userVotedOptionId = userVoteRes.data.option_id;
   }
+
+  const finalizationHistory = finalizationsRes.byDecisionId.get(decisionId) ?? [];
+  const activeFinalization =
+    finalizationHistory.find((item) => item.is_active) ?? null;
 
   const evidence: EvidenceItem[] = (evidenceRows ?? []).map((row) => {
     const evCreator = Array.isArray(row.users) ? row.users[0] : row.users;
@@ -349,6 +492,7 @@ export async function getDecisionDetails(
       deadline: data.deadline,
       created_at: data.created_at,
       options: (data.decision_options ?? []).sort((a, b) => a.id - b.id),
+      activeFinalization,
     },
     workspaceName: wsObj?.name ?? 'Workspace',
     creatorName,
@@ -356,6 +500,9 @@ export async function getDecisionDetails(
     isWorkspaceAdmin,
     userVotedOptionId,
     userVoteLoadError,
+    activeFinalization,
+    finalizationHistory,
+    finalizationLoadError: finalizationsRes.error,
     evidence,
     optionPoints,
   };

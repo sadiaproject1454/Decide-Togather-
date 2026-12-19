@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import {
   closeDecisionAction,
   deleteDecisionAction,
+  finalizeDecisionAction,
+  reopenDecisionAction,
   updateDecisionAction,
   voteDecisionOptionAction,
 } from '@/app/actions/decisions';
@@ -13,6 +15,7 @@ import { Badge, StatusBadge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
 import { computeDecisionResults } from '@/app/lib/decision-results';
 import type {
+  DecisionFinalizationItem,
   DecisionItem,
   DecisionOptionPointItem,
   DecisionStatus,
@@ -29,6 +32,9 @@ interface Props {
   isWorkspaceAdmin: boolean;
   userVotedOptionId: number | null;
   userVoteLoadError: string | null;
+  activeFinalization: DecisionFinalizationItem | null;
+  finalizationHistory: DecisionFinalizationItem[];
+  finalizationLoadError: string | null;
   evidence: EvidenceItem[];
   optionPoints: DecisionOptionPointItem[];
 }
@@ -144,6 +150,18 @@ function DecisionEditOptionsFields({
   );
 }
 
+function formatDateTime(isoString: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 export default function DecisionDetailClient({
   decision,
   workspaceName,
@@ -152,15 +170,30 @@ export default function DecisionDetailClient({
   isWorkspaceAdmin,
   userVotedOptionId,
   userVoteLoadError,
+  activeFinalization,
+  finalizationHistory,
+  finalizationLoadError,
   evidence,
   optionPoints,
 }: Props) {
   const router = useRouter();
-  const [mode, setMode] = useState<'view' | 'edit' | 'close' | 'delete'>('view');
+  const [mode, setMode] = useState<
+    'view' | 'edit' | 'finalize' | 'reopen' | 'close' | 'delete'
+  >('view');
   const [clientError, setClientError] = useState('');
   const [showEditFeedback, setShowEditFeedback] = useState(false);
+  const [finalizeClientError, setFinalizeClientError] = useState('');
+  const [reopenClientError, setReopenClientError] = useState('');
 
   const [editState, editAction, editPending] = useActionState(updateDecisionAction, undefined);
+  const [finalizeState, finalizeAction, finalizePending] = useActionState(
+    finalizeDecisionAction,
+    undefined
+  );
+  const [reopenState, reopenAction, reopenPending] = useActionState(
+    reopenDecisionAction,
+    undefined
+  );
   const [closeState, closeAction, closePending] = useActionState(closeDecisionAction, undefined);
   const [deleteState, deleteAction, deletePending] = useActionState(deleteDecisionAction, undefined);
 
@@ -282,6 +315,58 @@ export default function DecisionDetailClient({
   }
 
   const editError = clientError || (showEditFeedback ? editState?.error : undefined);
+  const pastFinalizations = finalizationHistory.filter((item) => !item.is_active);
+  const isFormallyFinalized = decision.status === 'closed' && Boolean(activeFinalization);
+  const isReopened =
+    decision.status !== 'closed' && !activeFinalization && pastFinalizations.length > 0;
+  const defaultFinalizeOptionId =
+    results.leadingOptions[0]?.optionId ?? decision.options[0]?.id ?? 0;
+  const canEditContent = canManage && !activeFinalization;
+  const canFinalize =
+    isWorkspaceAdmin && !activeFinalization && decision.options.length > 0;
+  const canReopen = isWorkspaceAdmin && decision.status === 'closed';
+
+  function handleFinalizeSubmit(e: React.FormEvent<HTMLFormElement>) {
+    const formData = new FormData(e.currentTarget);
+    const chosenId = Number(formData.get('selectedOptionId'));
+    const explanation = String(formData.get('explanation') ?? '').trim();
+
+    if (!Number.isSafeInteger(chosenId) || chosenId <= 0) {
+      e.preventDefault();
+      setFinalizeClientError('Please select the winning option.');
+      return;
+    }
+    if (explanation.length < 5) {
+      e.preventDefault();
+      setFinalizeClientError('Final decision explanation must be at least 5 characters.');
+      return;
+    }
+    if (explanation.length > 2000) {
+      e.preventDefault();
+      setFinalizeClientError('Final decision explanation must be 2000 characters or fewer.');
+      return;
+    }
+
+    setFinalizeClientError('');
+  }
+
+  function handleReopenSubmit(e: React.FormEvent<HTMLFormElement>) {
+    const formData = new FormData(e.currentTarget);
+    const reason = String(formData.get('reason') ?? '').trim();
+
+    if (reason.length < 5) {
+      e.preventDefault();
+      setReopenClientError('Please provide a reason for reopening (at least 5 characters).');
+      return;
+    }
+    if (reason.length > 1000) {
+      e.preventDefault();
+      setReopenClientError('Reopen reason must be 1000 characters or fewer.');
+      return;
+    }
+
+    setReopenClientError('');
+  }
 
   return (
     <div className="p-4 sm:p-6 md:p-8 max-w-4xl mx-auto">
@@ -308,7 +393,16 @@ export default function DecisionDetailClient({
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug">
             {decision.title}
           </h1>
-          <StatusBadge status={decision.status} />
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isFormallyFinalized ? (
+              <Badge label="Finalized" color="purple" />
+            ) : (
+              <>
+                <StatusBadge status={decision.status} />
+                {isReopened && <Badge label="Reopened" color="yellow" />}
+              </>
+            )}
+          </div>
         </div>
 
         <p className="text-sm text-gray-600 leading-relaxed mb-5 whitespace-pre-line">
@@ -347,11 +441,61 @@ export default function DecisionDetailClient({
         </div>
       </div>
 
-      {/* Manage Buttons (Creator or Workspace Admin; Close restricted to Workspace Admin/Owner) */}
-      {(canManage || (isWorkspaceAdmin && canVote)) && (
+      {/* Formal Final Decision Outcome Card (visible to all authorized workspace members) */}
+      {activeFinalization && (
+        <section
+          aria-labelledby="final-decision-heading"
+          className="bg-purple-50/70 border border-purple-200 rounded-xl p-5 sm:p-6 mb-6 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-lg" aria-hidden="true">
+                🏁
+              </span>
+              <h2 id="final-decision-heading" className="text-base font-bold text-purple-950">
+                Final Decision
+              </h2>
+            </div>
+            <Badge label="Selected Outcome" color="purple" />
+          </div>
+
+          <div className="bg-white border border-purple-200 rounded-lg px-4 py-3">
+            <p className="text-[11px] uppercase tracking-wide font-semibold text-purple-600 mb-0.5">
+              Chosen Option
+            </p>
+            <p className="text-base font-bold text-gray-900 break-words">
+              {activeFinalization.selected_option_label}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-purple-900 mb-1">Final Explanation</p>
+            <p className="text-sm text-gray-800 leading-relaxed whitespace-pre-line break-words">
+              {activeFinalization.explanation}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-purple-800 pt-2 border-t border-purple-200/70">
+            <span>👤 Finalized by {activeFinalization.finalizedByName}</span>
+            <span>🕒 {formatDateTime(activeFinalization.finalized_at)}</span>
+          </div>
+        </section>
+      )}
+
+      {finalizationLoadError && (
+        <div
+          role="alert"
+          className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800"
+        >
+          {finalizationLoadError}
+        </div>
+      )}
+
+      {/* Manage Buttons (Creator or Workspace Admin; Finalize/Close/Reopen restricted to Workspace Admin/Owner) */}
+      {(canManage || canFinalize || canReopen || (isWorkspaceAdmin && canVote)) && (
         <div className="mb-6 space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            {canManage && (
+            {canEditContent && (
               <Button
                 variant={mode === 'edit' ? 'secondary' : 'outline'}
                 size="sm"
@@ -366,6 +510,36 @@ export default function DecisionDetailClient({
                 }}
               >
                 ✏️ {mode === 'edit' ? 'Close Editor' : 'Edit Decision'}
+              </Button>
+            )}
+
+            {canFinalize && (
+              <Button
+                variant={mode === 'finalize' ? 'secondary' : 'primary'}
+                size="sm"
+                onClick={() => {
+                  setClientError('');
+                  setFinalizeClientError('');
+                  setShowEditFeedback(false);
+                  setMode(mode === 'finalize' ? 'view' : 'finalize');
+                }}
+              >
+                🏁 {mode === 'finalize' ? 'Cancel Finalize' : 'Finalize Decision'}
+              </Button>
+            )}
+
+            {canReopen && (
+              <Button
+                variant={mode === 'reopen' ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => {
+                  setClientError('');
+                  setReopenClientError('');
+                  setShowEditFeedback(false);
+                  setMode(mode === 'reopen' ? 'view' : 'reopen');
+                }}
+              >
+                🔓 {mode === 'reopen' ? 'Cancel Reopen' : 'Reopen Decision'}
               </Button>
             )}
 
@@ -398,6 +572,24 @@ export default function DecisionDetailClient({
             )}
           </div>
 
+          {finalizeState?.success && activeFinalization && (
+            <div
+              role="status"
+              className="bg-green-50 border border-green-200 text-green-700 text-sm px-4 py-3 rounded-xl"
+            >
+              ✅ {finalizeState.success}
+            </div>
+          )}
+
+          {reopenState?.success && decision.status !== 'closed' && (
+            <div
+              role="status"
+              className="bg-green-50 border border-green-200 text-green-700 text-sm px-4 py-3 rounded-xl"
+            >
+              ✅ {reopenState.success}
+            </div>
+          )}
+
           {closeState?.success && decision.status === 'closed' && (
             <div
               role="status"
@@ -414,6 +606,210 @@ export default function DecisionDetailClient({
             >
               ✅ {editState.success}
             </div>
+          )}
+
+          {/* Finalize Decision Panel (Admins/Owners only) */}
+          {mode === 'finalize' && canFinalize && (
+            <form
+              key={`finalize-${decision.id}-${defaultFinalizeOptionId}`}
+              action={finalizeAction}
+              onSubmit={handleFinalizeSubmit}
+              noValidate
+              className="bg-purple-50 border border-purple-200 rounded-xl p-5 space-y-4"
+            >
+              <input type="hidden" name="decisionId" value={decision.id} />
+
+              <div>
+                <h2 className="text-base font-semibold text-purple-950">
+                  Finalize &ldquo;{decision.title}&rdquo;
+                </h2>
+                <p className="text-xs text-purple-800 mt-1 leading-relaxed">
+                  Select the winning option and explain the final decision for your team.
+                  Finalizing closes voting while preserving all vote totals ({totalVotes} total
+                  vote{totalVotes === 1 ? '' : 's'}).
+                </p>
+              </div>
+
+              {(finalizeClientError || finalizeState?.error) && (
+                <div
+                  role="alert"
+                  className="bg-white border border-red-300 text-red-700 text-xs px-3 py-2 rounded-lg"
+                >
+                  {finalizeClientError || finalizeState?.error}
+                </div>
+              )}
+
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-semibold text-purple-950 mb-1">
+                  Select winning option <span className="text-red-500">*</span>
+                </legend>
+                <div className="space-y-2">
+                  {decision.options.map((opt) => {
+                    const metric = metricsByOptionId.get(opt.id);
+                    const optVotes = metric?.votes ?? 0;
+                    const optShare = metric?.percentage ?? 0;
+                    return (
+                      <label
+                        key={opt.id}
+                        className="flex items-center justify-between gap-3 bg-white border border-purple-200 rounded-lg px-3.5 py-2.5 cursor-pointer hover:border-purple-400"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="radio"
+                            name="selectedOptionId"
+                            value={opt.id}
+                            defaultChecked={opt.id === defaultFinalizeOptionId}
+                            onChange={() => {
+                              if (finalizeClientError) setFinalizeClientError('');
+                            }}
+                            className="text-purple-600 focus:ring-purple-500"
+                          />
+                          <span className="text-sm font-medium text-gray-900 break-words">
+                            {opt.label}
+                          </span>
+                          {metric?.isLeader && <Badge label="Leading" color="indigo" />}
+                        </span>
+                        <span className="text-xs text-gray-500 shrink-0">
+                          {optVotes} vote{optVotes === 1 ? '' : 's'} ({optShare}%)
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <div>
+                <label
+                  htmlFor="finalize-explanation"
+                  className="block text-xs font-semibold text-purple-950 mb-1"
+                >
+                  Final decision summary / explanation <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  id="finalize-explanation"
+                  name="explanation"
+                  rows={3}
+                  required
+                  maxLength={2000}
+                  onChange={() => {
+                    if (finalizeClientError) setFinalizeClientError('');
+                  }}
+                  placeholder="Explain why this option was selected and any next steps..."
+                  className="w-full px-3.5 py-2 border border-purple-200 bg-white rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
+                />
+                <p className="text-[11px] text-purple-700 mt-1">
+                  Minimum 5 characters, up to 2000 characters.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="submit" size="sm" disabled={finalizePending}>
+                  {finalizePending ? 'Finalizing decision…' : 'Confirm Final Decision'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={finalizePending}
+                  onClick={() => {
+                    setFinalizeClientError('');
+                    setMode('view');
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {/* Reopen Decision Panel (Admins/Owners only, preserves prior finalization history) */}
+          {mode === 'reopen' && canReopen && (
+            <form
+              key={`reopen-${decision.id}-${pastFinalizations.length}`}
+              action={reopenAction}
+              onSubmit={handleReopenSubmit}
+              noValidate
+              className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-4"
+            >
+              <input type="hidden" name="decisionId" value={decision.id} />
+
+              <div>
+                <h2 className="text-base font-semibold text-amber-950">
+                  Reopen &ldquo;{decision.title}&rdquo;?
+                </h2>
+                <p className="text-xs text-amber-800 mt-1 leading-relaxed">
+                  {activeFinalization
+                    ? 'Reopening resumes collaboration without overwriting the previous final decision. The current outcome, explanation, and timestamp will remain preserved in Finalization History.'
+                    : 'Reopening resumes collaboration and voting on this closed decision.'}
+                </p>
+              </div>
+
+              {(reopenClientError || reopenState?.error) && (
+                <div
+                  role="alert"
+                  className="bg-white border border-red-300 text-red-700 text-xs px-3 py-2 rounded-lg"
+                >
+                  {reopenClientError || reopenState?.error}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="reopen-next-status"
+                  className="block text-xs font-semibold text-amber-950 mb-1"
+                >
+                  Reopen as status
+                </label>
+                <select
+                  id="reopen-next-status"
+                  name="nextStatus"
+                  defaultValue="voting"
+                  className="w-full sm:w-64 px-3 py-2 border border-amber-200 bg-white rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="voting">Voting (resume voting)</option>
+                  <option value="open">Open (open for input)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reopen-reason"
+                  className="block text-xs font-semibold text-amber-950 mb-1"
+                >
+                  Reason for reopening <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  id="reopen-reason"
+                  name="reason"
+                  rows={2}
+                  required
+                  maxLength={1000}
+                  onChange={() => {
+                    if (reopenClientError) setReopenClientError('');
+                  }}
+                  placeholder="Explain why this decision is being reopened..."
+                  className="w-full px-3.5 py-2 border border-amber-200 bg-white rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="submit" size="sm" disabled={reopenPending}>
+                  {reopenPending ? 'Reopening decision…' : 'Confirm Reopen Decision'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={reopenPending}
+                  onClick={() => {
+                    setReopenClientError('');
+                    setMode('view');
+                  }}
+                >
+                  Keep Closed
+                </Button>
+              </div>
+            </form>
           )}
 
           {/* Close Decision Confirmation Panel (Admins/Owners only) */}
@@ -507,7 +903,7 @@ export default function DecisionDetailClient({
           )}
 
           {/* Edit Decision & Options Form */}
-          {mode === 'edit' && (
+          {mode === 'edit' && canEditContent && (
             <form
               key={`${decision.id}-${decision.title}-${decision.status}-${decision.deadline ?? ''}`}
               action={editAction}
@@ -580,7 +976,7 @@ export default function DecisionDetailClient({
                       defaultValue={decision.status as DecisionStatus}
                       className="w-full px-3.5 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
-                      {(isWorkspaceAdmin || decision.status !== 'closed') && (
+                      {((isWorkspaceAdmin && !activeFinalization) || decision.status !== 'closed') && (
                         <>
                           <option value="open">Open</option>
                           <option value="voting">Voting</option>
@@ -590,10 +986,17 @@ export default function DecisionDetailClient({
                         <option value="closed">Closed</option>
                       )}
                     </select>
-                    {!isWorkspaceAdmin && (
-                      <p className="text-[11px] text-gray-400 mt-1">
-                        Only workspace owners or admins can close or reopen decisions.
+                    {activeFinalization ? (
+                      <p className="text-[11px] text-purple-600 mt-1">
+                        To reopen a finalized decision, use &ldquo;Reopen Decision&rdquo; above so the
+                        finalization record is preserved.
                       </p>
+                    ) : (
+                      !isWorkspaceAdmin && (
+                        <p className="text-[11px] text-gray-400 mt-1">
+                          Only workspace owners or admins can close or reopen decisions.
+                        </p>
+                      )
                     )}
                   </div>
 
@@ -716,6 +1119,7 @@ export default function DecisionDetailClient({
                   const voteShare = metric?.percentage ?? 0;
                   const isLeader = Boolean(metric?.isLeader);
                   const isTiedLeader = Boolean(metric?.isTiedLeader);
+                  const isSelectedOutcome = activeFinalization?.selected_option_id === option.id;
                   const isUserChoice = selectedOptionId === option.id;
                   const isVotingThis = votePending && votingOptionId === option.id;
 
@@ -723,24 +1127,28 @@ export default function DecisionDetailClient({
                     <li
                       key={option.id}
                       className={`p-4 sm:p-5 rounded-xl border transition-colors ${
-                        isUserChoice
-                          ? 'border-emerald-300 bg-emerald-50/40'
-                          : isLeader
-                            ? 'border-indigo-300 bg-indigo-50/40'
-                            : isTiedLeader
-                              ? 'border-amber-300 bg-amber-50/40'
-                              : 'border-gray-200 bg-gray-50/60'
+                        isSelectedOutcome
+                          ? 'border-purple-300 bg-purple-50/40'
+                          : isUserChoice
+                            ? 'border-emerald-300 bg-emerald-50/40'
+                            : isLeader
+                              ? 'border-indigo-300 bg-indigo-50/40'
+                              : isTiedLeader
+                                ? 'border-amber-300 bg-amber-50/40'
+                                : 'border-gray-200 bg-gray-50/60'
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex items-start sm:items-center gap-3 min-w-0">
                           <span
                             className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                              isLeader
-                                ? 'bg-indigo-600 text-white'
-                                : isTiedLeader
-                                  ? 'bg-amber-500 text-white'
-                                  : 'bg-indigo-100 text-indigo-700'
+                              isSelectedOutcome
+                                ? 'bg-purple-600 text-white'
+                                : isLeader
+                                  ? 'bg-indigo-600 text-white'
+                                  : isTiedLeader
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-indigo-100 text-indigo-700'
                             }`}
                           >
                             {index + 1}
@@ -749,6 +1157,7 @@ export default function DecisionDetailClient({
                             <span className="text-sm sm:text-base font-semibold text-gray-900 break-words min-w-0">
                               {option.label}
                             </span>
+                            {isSelectedOutcome && <Badge label="Selected Outcome" color="purple" />}
                             {isUserChoice && <Badge label="Your Vote" color="green" />}
                             {isLeader && (
                               <Badge
@@ -827,6 +1236,55 @@ export default function DecisionDetailClient({
             workspaceId={decision.workspace_id}
             evidence={evidence}
           />
+
+          {pastFinalizations.length > 0 && (
+            <section
+              aria-labelledby="finalization-history-heading"
+              className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="finalization-history-heading" className="font-semibold text-gray-900 text-sm">
+                  Previous Finalizations ({pastFinalizations.length})
+                </h2>
+                <Badge label="Preserved History" color="gray" />
+              </div>
+
+              <ul className="space-y-3">
+                {pastFinalizations.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-gray-900">
+                        Outcome: {entry.selected_option_label}
+                      </span>
+                      <Badge label="Reopened" color="yellow" />
+                    </div>
+                    <p className="text-gray-700 leading-relaxed whitespace-pre-line break-words">
+                      {entry.explanation}
+                    </p>
+                    <div className="text-[11px] text-gray-500">
+                      Finalized by {entry.finalizedByName} on {formatDateTime(entry.finalized_at)}
+                    </div>
+                    {entry.reopened_at && (
+                      <div className="rounded bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900 space-y-0.5">
+                        <div>
+                          Reopened by {entry.reopenedByName ?? 'Workspace Admin'} on{' '}
+                          {formatDateTime(entry.reopened_at)}
+                        </div>
+                        {entry.reopen_reason && (
+                          <div className="break-words">
+                            <span className="font-semibold">Reason:</span> {entry.reopen_reason}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
 
         {/* Decision Insights & Navigation Sidebar */}
@@ -849,11 +1307,17 @@ export default function DecisionDetailClient({
               <div className="flex items-center justify-between gap-3 py-1.5 border-b border-gray-100">
                 <dt className="text-gray-500">Voting status</dt>
                 <dd className="font-semibold text-gray-900">
-                  {results.isClosed
-                    ? 'Closed'
-                    : decision.status === 'voting'
-                      ? 'Open (Voting)'
-                      : 'Open'}
+                  {isFormallyFinalized
+                    ? 'Finalized'
+                    : results.isClosed
+                      ? 'Closed'
+                      : decision.status === 'voting'
+                        ? isReopened
+                          ? 'Reopened (Voting)'
+                          : 'Open (Voting)'
+                        : isReopened
+                          ? 'Reopened (Open)'
+                          : 'Open'}
                 </dd>
               </div>
 

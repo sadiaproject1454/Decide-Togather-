@@ -35,6 +35,9 @@ async function DecisionDetailContent({
         isWorkspaceAdmin={data.isWorkspaceAdmin}
         userVotedOptionId={data.userVotedOptionId}
         userVoteLoadError={data.userVoteLoadError}
+        activeFinalization={data.activeFinalization}
+        finalizationHistory={data.finalizationHistory}
+        finalizationLoadError={data.finalizationLoadError}
         evidence={data.evidence}
         optionPoints={data.optionPoints}
       />

@@ -78,6 +78,23 @@ export interface DecisionOptionItem {
   created_at: string;
 }
 
+export interface DecisionFinalizationItem {
+  id: number;
+  workspace_id: number;
+  decision_id: number;
+  selected_option_id: number | null;
+  selected_option_label: string;
+  explanation: string;
+  finalized_by: string | null;
+  finalizedByName: string;
+  finalized_at: string;
+  is_active: boolean;
+  reopened_at: string | null;
+  reopened_by: string | null;
+  reopenedByName: string | null;
+  reopen_reason: string | null;
+}
+
 export interface DecisionItem {
   id: number;
   workspace_id: number;
@@ -88,6 +105,7 @@ export interface DecisionItem {
   deadline: string | null;
   created_at: string;
   options: DecisionOptionItem[];
+  activeFinalization?: DecisionFinalizationItem | null;
 }
 
 export interface EvidenceItem {

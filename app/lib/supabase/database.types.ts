@@ -12,6 +12,97 @@ export type Database = {
   }
   public: {
     Tables: {
+      decision_finalizations: {
+        Row: {
+          created_at: string
+          decision_id: number
+          explanation: string
+          finalized_at: string
+          finalized_by: string | null
+          id: number
+          is_active: boolean
+          reopen_reason: string | null
+          reopened_at: string | null
+          reopened_by: string | null
+          selected_option_id: number | null
+          selected_option_label: string
+          workspace_id: number
+        }
+        Insert: {
+          created_at?: string
+          decision_id: number
+          explanation: string
+          finalized_at?: string
+          finalized_by?: string | null
+          id?: never
+          is_active?: boolean
+          reopen_reason?: string | null
+          reopened_at?: string | null
+          reopened_by?: string | null
+          selected_option_id?: number | null
+          selected_option_label: string
+          workspace_id: number
+        }
+        Update: {
+          created_at?: string
+          decision_id?: number
+          explanation?: string
+          finalized_at?: string
+          finalized_by?: string | null
+          id?: never
+          is_active?: boolean
+          reopen_reason?: string | null
+          reopened_at?: string | null
+          reopened_by?: string | null
+          selected_option_id?: number | null
+          selected_option_label?: string
+          workspace_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "decision_finalizations_decision_id_fkey"
+            columns: ["decision_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_finalizations_decision_workspace_fkey"
+            columns: ["decision_id", "workspace_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id", "workspace_id"]
+          },
+          {
+            foreignKeyName: "decision_finalizations_finalized_by_fkey"
+            columns: ["finalized_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_finalizations_reopened_by_fkey"
+            columns: ["reopened_by"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_finalizations_selected_option_id_fkey"
+            columns: ["selected_option_id"]
+            isOneToOne: false
+            referencedRelation: "decision_options"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "decision_finalizations_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       decision_option_points: {
         Row: {
           content: string
@@ -525,6 +616,23 @@ export type Database = {
           vote_changed: boolean;
         }[];
       };
+      finalize_decision: {
+        Args: {
+          p_decision_id: number;
+          p_explanation: string;
+          p_option_id: number;
+        };
+        Returns: {
+          decision_id: number;
+          explanation: string;
+          finalization_id: number;
+          finalized_at: string;
+          finalized_by: string | null;
+          selected_option_id: number | null;
+          selected_option_label: string;
+          workspace_id: number;
+        }[];
+      };
       get_workspace_invitation_summary: {
         Args: { p_token_hash: string };
         Returns: {
@@ -536,6 +644,21 @@ export type Database = {
         }[];
       };
       increment_option_vote: { Args: { p_option_id: number }; Returns: number };
+      reopen_decision: {
+        Args: {
+          p_decision_id: number;
+          p_next_status?: string;
+          p_reason: string;
+        };
+        Returns: {
+          decision_id: number;
+          finalization_id: number | null;
+          next_status: string;
+          reopened_at: string;
+          reopened_by: string | null;
+          workspace_id: number;
+        }[];
+      };
     }
     Enums: {
       [_ in never]: never
