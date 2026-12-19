@@ -126,6 +126,38 @@ export type OptionPointType = 'pro' | 'con';
 
 export type ActionItemPriority = 'low' | 'medium' | 'high';
 export type ActionItemStatus = 'todo' | 'in_progress' | 'completed';
+export type ActionItemDeadlineState =
+  | 'completed'
+  | 'overdue'
+  | 'due_today'
+  | 'upcoming'
+  | 'no_deadline';
+export type ActionItemDeadlineFilter =
+  | 'all'
+  | 'overdue'
+  | 'due_today'
+  | 'upcoming'
+  | 'no_deadline';
+
+export interface ActionItemsProgressSummary {
+  total: number;
+  completed: number;
+  inProgress: number;
+  todo: number;
+  remaining: number;
+  overdue: number;
+  dueToday: number;
+  upcoming: number;
+  noDeadline: number;
+  completionPercentage: number;
+}
+
+export interface WorkspaceActionItemsProgress {
+  workspaceId: number;
+  workspaceName: string;
+  isAdmin: boolean;
+  progress: ActionItemsProgressSummary;
+}
 
 export interface ActionItemAssigneeOption {
   user_id: string;

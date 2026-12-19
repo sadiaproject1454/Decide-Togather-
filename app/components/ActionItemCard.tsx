@@ -14,7 +14,7 @@ import {
   ACTION_ITEM_STATUSES,
   formatActionItemDateInput,
   formatActionItemDueDate,
-  isActionItemOverdue,
+  getActionItemDeadlineInfo,
   PRIORITY_CONFIG,
   STATUS_CONFIG,
   validateActionItemInputs,
@@ -58,7 +58,9 @@ export default function ActionItemCard({
 
   const priorityMeta = PRIORITY_CONFIG[item.priority];
   const statusMeta = STATUS_CONFIG[item.status];
-  const overdue = isActionItemOverdue(item.due_date, item.status);
+  const deadlineInfo = getActionItemDeadlineInfo(item.due_date, item.status);
+  const overdue = deadlineInfo.state === 'overdue';
+  const isDueToday = deadlineInfo.state === 'due_today';
   const isAssignedToMe = item.assigned_to === currentUserId;
 
   function openEditForm() {
@@ -345,7 +347,9 @@ export default function ActionItemCard({
           ? 'border-gray-200 bg-gray-50/70'
           : overdue
             ? 'border-red-200 bg-red-50/20'
-            : 'border-gray-200 bg-white'
+            : isDueToday
+              ? 'border-amber-200 bg-amber-50/20'
+              : 'border-gray-200 bg-white'
       }`}
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -362,7 +366,9 @@ export default function ActionItemCard({
             </h3>
             <Badge label={statusMeta.label} color={statusMeta.color} />
             <Badge label={`${priorityMeta.label} Priority`} color={priorityMeta.color} />
-            {overdue && <Badge label="Overdue" color="red" />}
+            {deadlineInfo.badgeLabel && (
+              <Badge label={deadlineInfo.badgeLabel} color={deadlineInfo.badgeColor} />
+            )}
             {isAssignedToMe && <Badge label="Assigned to you" color="purple" />}
           </div>
 
@@ -403,7 +409,15 @@ export default function ActionItemCard({
                 {item.assigneeName ?? 'Unassigned'}
               </strong>
             </span>
-            <span className={overdue ? 'text-red-700 font-medium' : ''}>
+            <span
+              className={
+                overdue
+                  ? 'text-red-700 font-medium'
+                  : isDueToday
+                    ? 'text-amber-700 font-medium'
+                    : ''
+              }
+            >
               📅 Due: {formatActionItemDueDate(item.due_date)}
             </span>
             <span>Created by {item.creatorName}</span>

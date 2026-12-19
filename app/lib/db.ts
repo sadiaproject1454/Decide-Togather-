@@ -1,10 +1,12 @@
 import { createClient } from '@/app/lib/supabase/server';
 import { hashInvitationToken, parseRawInvitationToken } from '@/app/lib/invitations';
+import { computeActionItemsProgress } from '@/app/lib/action-items';
 import type {
   ActionItem,
   ActionItemAssigneeOption,
   ActionItemPriority,
   ActionItemStatus,
+  ActionItemsProgressSummary,
   DecisionFinalizationItem,
   DecisionItem,
   DecisionOptionPointItem,
@@ -196,6 +198,8 @@ export async function getWorkspaceDetails(
   workspace: WorkspaceSummary;
   decisions: DecisionItem[];
   members: WorkspaceMemberItem[];
+  actionItemsProgress: ActionItemsProgressSummary;
+  actionItemsLoadError: string | null;
 } | null> {
   const supabase = await createClient();
 
@@ -207,7 +211,7 @@ export async function getWorkspaceDetails(
 
   if (error || !ws) return null;
 
-  const [{ data: decisionsData }, { data: membersData }] = await Promise.all([
+  const [{ data: decisionsData }, { data: membersData }, actionItemsRes] = await Promise.all([
     supabase
       .from('decisions')
       .select('*, decision_options(*)')
@@ -218,7 +222,29 @@ export async function getWorkspaceDetails(
       .select('id, workspace_id, user_id, role, joined_at, users(id, email, full_name, avatar_url)')
       .eq('workspace_id', workspaceId)
       .order('joined_at', { ascending: true }),
+    supabase
+      .from('action_items')
+      .select('status, due_date')
+      .eq('workspace_id', workspaceId),
   ]);
+
+  let actionItemsLoadError: string | null = null;
+  let normalizedWorkspaceTaskRows: { status: ActionItemStatus; due_date: string | null }[] = [];
+
+  if (actionItemsRes.error) {
+    if (!isMissingRelationError(actionItemsRes.error, 'action_items')) {
+      actionItemsLoadError = 'Unable to load workspace action item progress right now.';
+    }
+  } else {
+    normalizedWorkspaceTaskRows = (actionItemsRes.data ?? []).map((row) => ({
+      status: (row.status === 'in_progress' || row.status === 'completed'
+        ? row.status
+        : 'todo') as ActionItemStatus,
+      due_date: row.due_date,
+    }));
+  }
+
+  const actionItemsProgress = computeActionItemsProgress(normalizedWorkspaceTaskRows);
 
   const isCurrentOwner = currentUserId ? ws.owner_id === currentUserId : false;
   const canViewMemberEmails =
@@ -305,6 +331,8 @@ export async function getWorkspaceDetails(
     },
     decisions,
     members,
+    actionItemsProgress,
+    actionItemsLoadError,
   };
 }
 

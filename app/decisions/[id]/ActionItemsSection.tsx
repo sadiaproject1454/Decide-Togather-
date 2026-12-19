@@ -4,11 +4,13 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { createActionItemAction } from '@/app/actions/action-items';
 import ActionItemCard from '@/app/components/ActionItemCard';
+import ActionItemsProgressBar from '@/app/components/ActionItemsProgressBar';
 import { Badge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
 import {
   ACTION_ITEM_PRIORITIES,
   ACTION_ITEM_STATUSES,
+  computeActionItemsProgress,
   PRIORITY_CONFIG,
   STATUS_CONFIG,
   validateActionItemInputs,
@@ -51,7 +53,8 @@ export default function ActionItemsSection({
   } | null>(null);
   const [createPending, startCreateTransition] = useTransition();
 
-  const completedCount = actionItems.filter((i) => i.status === 'completed').length;
+  const progress = computeActionItemsProgress(actionItems);
+  const completedCount = progress.completed;
 
   function resetCreateForm() {
     setTitle('');
@@ -329,6 +332,40 @@ export default function ActionItemsSection({
             </Button>
           </div>
         </form>
+      )}
+
+      {actionItems.length > 0 && (
+        <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-4 space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2">
+              <p className="text-[11px] text-gray-500">Total Tasks</p>
+              <p className="text-sm font-bold text-gray-900">{progress.total}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2">
+              <p className="text-[11px] text-gray-500">Completed</p>
+              <p className="text-sm font-bold text-emerald-700">{progress.completed}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2">
+              <p className="text-[11px] text-gray-500">Pending</p>
+              <p className="text-sm font-bold text-indigo-700">{progress.remaining}</p>
+            </div>
+            <div className="bg-white border border-gray-200 rounded-lg px-3 py-2">
+              <p className="text-[11px] text-gray-500">Overdue</p>
+              <p
+                className={`text-sm font-bold ${
+                  progress.overdue > 0 ? 'text-red-600' : 'text-gray-900'
+                }`}
+              >
+                {progress.overdue}
+              </p>
+            </div>
+          </div>
+
+          <ActionItemsProgressBar
+            progress={progress}
+            label="Decision Task Progress"
+          />
+        </div>
       )}
 
       {actionItems.length === 0 ? (

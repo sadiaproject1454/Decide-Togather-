@@ -1,20 +1,29 @@
 'use client';
 
 import { useMemo, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { createActionItemAction } from '@/app/actions/action-items';
 import ActionItemCard from '@/app/components/ActionItemCard';
+import ActionItemsProgressBar from '@/app/components/ActionItemsProgressBar';
+import { Badge } from '@/app/components/Badge';
 import Button from '@/app/components/Button';
 import {
+  ACTION_ITEM_DEADLINE_FILTERS,
   ACTION_ITEM_PRIORITIES,
   ACTION_ITEM_STATUSES,
-  isActionItemOverdue,
+  computeActionItemsProgress,
+  computeWorkspaceActionItemsProgress,
+  formatActionItemDueDate,
+  getActionItemDeadlineInfo,
   PRIORITY_CONFIG,
+  splitActionItemDeadlines,
   STATUS_CONFIG,
   validateActionItemInputs,
 } from '@/app/lib/action-items';
 import type {
   ActionItem,
   ActionItemAssigneeOption,
+  ActionItemDeadlineFilter,
   ActionItemPriority,
   ActionItemStatus,
   DecisionStatus,
@@ -35,6 +44,8 @@ interface TasksDashboardClientProps {
   workspaces: { id: number; name: string; isAdmin: boolean }[];
   decisionsForCreation: DecisionCreationOption[];
   assigneesByWorkspace: Record<number, ActionItemAssigneeOption[]>;
+  initialWorkspaceFilter?: string;
+  initialDeadlineFilter?: ActionItemDeadlineFilter;
 }
 
 export default function TasksDashboardClient({
@@ -44,12 +55,16 @@ export default function TasksDashboardClient({
   workspaces,
   decisionsForCreation,
   assigneesByWorkspace,
+  initialWorkspaceFilter = 'all',
+  initialDeadlineFilter = 'all',
 }: TasksDashboardClientProps) {
   const [viewTab, setViewTab] = useState<'all' | 'mine'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | ActionItemStatus>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | ActionItemPriority>('all');
+  const [deadlineFilter, setDeadlineFilter] =
+    useState<ActionItemDeadlineFilter>(initialDeadlineFilter);
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
-  const [workspaceFilter, setWorkspaceFilter] = useState<string>('all');
+  const [workspaceFilter, setWorkspaceFilter] = useState<string>(initialWorkspaceFilter);
   const [searchQuery, setSearchQuery] = useState('');
 
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -84,7 +99,6 @@ export default function TasksDashboardClient({
     return assigneesByWorkspace[selectedDecision.workspace_id] ?? [];
   }, [assigneesByWorkspace, selectedDecision]);
 
-  // Unique assignee filter options across user's workspaces (deduped by user_id)
   const filterAssigneeOptions = useMemo(() => {
     const map = new Map<string, string>();
     const scopedWorkspaces =
@@ -104,37 +118,53 @@ export default function TasksDashboardClient({
       .sort((a, b) => a.full_name.localeCompare(b.full_name));
   }, [assigneesByWorkspace, workspaceFilter]);
 
-  const summary = useMemo(() => {
-    let myCount = 0;
-    let inProgressCount = 0;
-    let completedCount = 0;
-    let overdueCount = 0;
+  const myTasks = useMemo(
+    () => actionItems.filter((item) => item.assigned_to === currentUserId),
+    [actionItems, currentUserId]
+  );
 
-    for (const item of actionItems) {
-      if (item.assigned_to === currentUserId) myCount += 1;
-      if (item.status === 'in_progress') inProgressCount += 1;
-      if (item.status === 'completed') completedCount += 1;
-      if (isActionItemOverdue(item.due_date, item.status)) overdueCount += 1;
-    }
+  const activeScopeItems = useMemo(
+    () => (viewTab === 'mine' ? myTasks : actionItems),
+    [actionItems, myTasks, viewTab]
+  );
 
-    return {
-      total: actionItems.length,
-      myCount,
-      inProgressCount,
-      completedCount,
-      overdueCount,
-    };
-  }, [actionItems, currentUserId]);
+  const allProgress = useMemo(
+    () => computeActionItemsProgress(actionItems),
+    [actionItems]
+  );
+
+  const activeProgress = useMemo(
+    () => computeActionItemsProgress(activeScopeItems),
+    [activeScopeItems]
+  );
+
+  const workspaceProgressList = useMemo(
+    () => computeWorkspaceActionItemsProgress(workspaces, activeScopeItems),
+    [activeScopeItems, workspaces]
+  );
+
+  const deadlineGroups = useMemo(
+    () => splitActionItemDeadlines(activeScopeItems),
+    [activeScopeItems]
+  );
+
+  const urgentDeadlineItems = useMemo(
+    () => [...deadlineGroups.overdueItems, ...deadlineGroups.dueTodayItems],
+    [deadlineGroups.dueTodayItems, deadlineGroups.overdueItems]
+  );
 
   const filteredItems = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
 
-    return actionItems.filter((item) => {
-      if (viewTab === 'mine' && item.assigned_to !== currentUserId) return false;
+    return activeScopeItems.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (priorityFilter !== 'all' && item.priority !== priorityFilter) return false;
       if (workspaceFilter !== 'all' && String(item.workspace_id) !== workspaceFilter) {
         return false;
+      }
+      if (deadlineFilter !== 'all') {
+        const deadlineState = getActionItemDeadlineInfo(item.due_date, item.status).state;
+        if (deadlineState !== deadlineFilter) return false;
       }
       if (assigneeFilter === 'unassigned' && item.assigned_to !== null) {
         return false;
@@ -147,25 +177,26 @@ export default function TasksDashboardClient({
         return false;
       }
       if (normalizedSearch) {
-        const hay = `${item.title} ${item.description} ${item.decisionTitle} ${item.workspaceName}`.toLowerCase();
+        const hay =
+          `${item.title} ${item.description} ${item.decisionTitle} ${item.workspaceName}`.toLowerCase();
         if (!hay.includes(normalizedSearch)) return false;
       }
       return true;
     });
   }, [
-    actionItems,
+    activeScopeItems,
     assigneeFilter,
-    currentUserId,
+    deadlineFilter,
     priorityFilter,
     searchQuery,
     statusFilter,
-    viewTab,
     workspaceFilter,
   ]);
 
   const hasActiveFilters =
     statusFilter !== 'all' ||
     priorityFilter !== 'all' ||
+    deadlineFilter !== 'all' ||
     assigneeFilter !== 'all' ||
     workspaceFilter !== 'all' ||
     searchQuery.trim().length > 0;
@@ -173,6 +204,7 @@ export default function TasksDashboardClient({
   function resetFilters() {
     setStatusFilter('all');
     setPriorityFilter('all');
+    setDeadlineFilter('all');
     setAssigneeFilter('all');
     setWorkspaceFilter('all');
     setSearchQuery('');
@@ -249,9 +281,9 @@ export default function TasksDashboardClient({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Action Items &amp; Tasks</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Action Items &amp; Deadlines</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Track follow-up tasks linked to decisions across your workspaces.
+            Track follow-up progress, upcoming deadlines, and overdue tasks across your workspaces.
           </p>
         </div>
 
@@ -269,35 +301,89 @@ export default function TasksDashboardClient({
         )}
       </div>
 
-      {/* Summary Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-        <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <p className="text-xs text-gray-500">Total Tasks</p>
-          <p className="text-xl font-bold text-gray-900 mt-1">{summary.total}</p>
-        </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <p className="text-xs text-gray-500">My Tasks</p>
-          <p className="text-xl font-bold text-indigo-700 mt-1">{summary.myCount}</p>
-        </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <p className="text-xs text-gray-500">In Progress</p>
-          <p className="text-xl font-bold text-gray-900 mt-1">{summary.inProgressCount}</p>
-        </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-4">
-          <p className="text-xs text-gray-500">Completed</p>
-          <p className="text-xl font-bold text-green-700 mt-1">{summary.completedCount}</p>
-        </div>
-        <div className="bg-white border border-gray-200 rounded-xl p-4 col-span-2 sm:col-span-1">
-          <p className="text-xs text-gray-500">Overdue</p>
-          <p
-            className={`text-xl font-bold mt-1 ${
-              summary.overdueCount > 0 ? 'text-red-600' : 'text-gray-900'
+      {/* Progress Summary Cards & Visual Bar */}
+      <section aria-labelledby="progress-overview-heading" className="space-y-4">
+        <h2 id="progress-overview-heading" className="sr-only">
+          Progress Overview
+        </h2>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="bg-white border border-gray-200 rounded-xl p-4">
+            <p className="text-xs text-gray-500">Total Tasks</p>
+            <p className="text-xl font-bold text-gray-900 mt-1">{activeProgress.total}</p>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4">
+            <p className="text-xs text-gray-500">Completed</p>
+            <p className="text-xl font-bold text-emerald-700 mt-1">
+              {activeProgress.completed}{' '}
+              <span className="text-xs font-medium text-gray-500">
+                ({activeProgress.completionPercentage}%)
+              </span>
+            </p>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4">
+            <p className="text-xs text-gray-500">In Progress</p>
+            <p className="text-xl font-bold text-indigo-700 mt-1">
+              {activeProgress.inProgress}
+            </p>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-xl p-4">
+            <p className="text-xs text-gray-500">Todo</p>
+            <p className="text-xl font-bold text-gray-900 mt-1">{activeProgress.todo}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setDeadlineFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'))
+            }
+            className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+              deadlineFilter === 'overdue'
+                ? 'border-red-400 bg-red-50/40'
+                : 'border-gray-200 hover:border-red-300'
             }`}
           >
-            {summary.overdueCount}
-          </p>
+            <p className="text-xs text-gray-500">Overdue</p>
+            <p
+              className={`text-xl font-bold mt-1 ${
+                activeProgress.overdue > 0 ? 'text-red-600' : 'text-gray-900'
+              }`}
+            >
+              {activeProgress.overdue}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setDeadlineFilter((prev) => (prev === 'due_today' ? 'all' : 'due_today'))
+            }
+            className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+              deadlineFilter === 'due_today'
+                ? 'border-amber-400 bg-amber-50/40'
+                : 'border-gray-200 hover:border-amber-300'
+            }`}
+          >
+            <p className="text-xs text-gray-500">Due Today</p>
+            <p
+              className={`text-xl font-bold mt-1 ${
+                activeProgress.dueToday > 0 ? 'text-amber-600' : 'text-gray-900'
+              }`}
+            >
+              {activeProgress.dueToday}
+            </p>
+          </button>
         </div>
-      </div>
+
+        <div className="bg-white border border-gray-200 rounded-xl p-5">
+          <ActionItemsProgressBar
+            progress={activeProgress}
+            label={
+              viewTab === 'mine'
+                ? 'My Assigned Tasks Completion'
+                : 'Overall Action Items Completion'
+            }
+          />
+        </div>
+      </section>
 
       {loadError && (
         <div
@@ -502,6 +588,211 @@ export default function TasksDashboardClient({
         </form>
       )}
 
+      {/* Deadline Watchlist: Overdue & Due Today + Upcoming Deadlines */}
+      {activeScopeItems.length > 0 && (
+        <section
+          aria-labelledby="deadline-tracking-heading"
+          className="grid grid-cols-1 lg:grid-cols-2 gap-4"
+        >
+          <h2 id="deadline-tracking-heading" className="sr-only">
+            Deadline Tracking
+          </h2>
+
+          {/* Overdue & Due Today */}
+          <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-gray-900">
+                  Overdue &amp; Due Today
+                </h3>
+                <Badge
+                  label={`${urgentDeadlineItems.length}`}
+                  color={deadlineGroups.overdueItems.length > 0 ? 'red' : 'yellow'}
+                />
+              </div>
+              {deadlineGroups.overdueItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDeadlineFilter('overdue')}
+                  className="text-xs font-medium text-red-700 hover:underline cursor-pointer"
+                >
+                  Filter overdue
+                </button>
+              )}
+            </div>
+
+            {urgentDeadlineItems.length === 0 ? (
+              <p className="text-xs text-gray-500 border border-dashed border-gray-200 rounded-lg p-4 text-center">
+                No overdue tasks or tasks due today.
+              </p>
+            ) : (
+              <ul className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {urgentDeadlineItems.slice(0, 5).map((item) => {
+                  const info = getActionItemDeadlineInfo(item.due_date, item.status);
+                  return (
+                    <li
+                      key={item.id}
+                      className="rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2.5 flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <Link
+                          href={`/decisions/${item.decision_id}`}
+                          className="text-xs font-semibold text-gray-900 hover:text-indigo-700 hover:underline block truncate"
+                        >
+                          {item.title}
+                        </Link>
+                        <p className="text-[11px] text-gray-500 truncate">
+                          {item.workspaceName} · {item.assigneeName ?? 'Unassigned'} ·{' '}
+                          {formatActionItemDueDate(item.due_date)}
+                        </p>
+                      </div>
+                      {info.badgeLabel && (
+                        <Badge label={info.badgeLabel} color={info.badgeColor} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Upcoming Deadlines */}
+          <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold text-gray-900">
+                  Upcoming Deadlines
+                </h3>
+                <Badge label={`${deadlineGroups.upcomingItems.length}`} color="indigo" />
+              </div>
+              {deadlineGroups.noDeadlineItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDeadlineFilter('no_deadline')}
+                  className="text-xs text-gray-500 hover:text-indigo-700 hover:underline cursor-pointer"
+                >
+                  {deadlineGroups.noDeadlineItems.length} without deadline
+                </button>
+              )}
+            </div>
+
+            {deadlineGroups.upcomingItems.length === 0 ? (
+              <p className="text-xs text-gray-500 border border-dashed border-gray-200 rounded-lg p-4 text-center">
+                No upcoming scheduled deadlines.
+              </p>
+            ) : (
+              <ul className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {deadlineGroups.upcomingItems.slice(0, 5).map((item) => {
+                  const info = getActionItemDeadlineInfo(item.due_date, item.status);
+                  return (
+                    <li
+                      key={item.id}
+                      className="rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2.5 flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <Link
+                          href={`/decisions/${item.decision_id}`}
+                          className="text-xs font-semibold text-gray-900 hover:text-indigo-700 hover:underline block truncate"
+                        >
+                          {item.title}
+                        </Link>
+                        <p className="text-[11px] text-gray-500 truncate">
+                          {item.workspaceName} · {item.assigneeName ?? 'Unassigned'} ·{' '}
+                          {formatActionItemDueDate(item.due_date)}
+                        </p>
+                      </div>
+                      {info.badgeLabel && (
+                        <Badge label={info.badgeLabel} color={info.badgeColor} />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Workspace Progress Overview */}
+      {workspaceProgressList.length > 0 && (
+        <section
+          aria-labelledby="workspace-progress-overview-heading"
+          className="bg-white border border-gray-200 rounded-xl p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2
+                id="workspace-progress-overview-heading"
+                className="text-sm font-semibold text-gray-900"
+              >
+                Workspace Progress Overview
+              </h2>
+              <p className="text-xs text-gray-500">
+                Action item completion across workspaces you belong to.
+              </p>
+            </div>
+            {workspaceFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setWorkspaceFilter('all')}
+                className="text-xs font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer"
+              >
+                Show all workspaces
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {workspaceProgressList.map((ws) => {
+              const isSelected = workspaceFilter === String(ws.workspaceId);
+              return (
+                <div
+                  key={ws.workspaceId}
+                  className={`rounded-xl border p-4 space-y-3 transition-colors ${
+                    isSelected
+                      ? 'border-indigo-400 bg-indigo-50/30'
+                      : 'border-gray-200 bg-gray-50/40'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <Link
+                      href={`/workspaces/${ws.workspaceId}`}
+                      className="text-sm font-semibold text-gray-900 hover:text-indigo-700 hover:underline truncate"
+                    >
+                      {ws.workspaceName}
+                    </Link>
+                    {ws.progress.overdue > 0 && (
+                      <Badge label={`${ws.progress.overdue} overdue`} color="red" />
+                    )}
+                  </div>
+
+                  <ActionItemsProgressBar
+                    progress={ws.progress}
+                    label="Progress"
+                    compact
+                  />
+
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500 pt-1">
+                    <span>
+                      {ws.progress.total} total · {ws.progress.remaining} remaining
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setWorkspaceFilter(isSelected ? 'all' : String(ws.workspaceId))
+                      }
+                      className="font-medium text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                    >
+                      {isSelected ? 'Clear filter' : 'Filter tasks →'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Tabs & Filters */}
       <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -517,7 +808,7 @@ export default function TasksDashboardClient({
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              All Action Items ({summary.total})
+              All Action Items ({allProgress.total})
             </button>
             <button
               type="button"
@@ -530,7 +821,7 @@ export default function TasksDashboardClient({
                   : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              My Tasks ({summary.myCount})
+              My Tasks ({myTasks.length})
             </button>
           </div>
 
@@ -545,7 +836,7 @@ export default function TasksDashboardClient({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="lg:col-span-2">
             <label htmlFor="filter-search" className="sr-only">
               Search tasks
@@ -576,6 +867,26 @@ export default function TasksDashboardClient({
               {ACTION_ITEM_STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {STATUS_CONFIG[s].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="filter-deadline" className="sr-only">
+              Filter by deadline
+            </label>
+            <select
+              id="filter-deadline"
+              value={deadlineFilter}
+              onChange={(e) =>
+                setDeadlineFilter(e.target.value as ActionItemDeadlineFilter)
+              }
+              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              {ACTION_ITEM_DEADLINE_FILTERS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>

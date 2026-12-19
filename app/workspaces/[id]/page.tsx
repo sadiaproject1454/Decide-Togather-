@@ -3,6 +3,7 @@ import { connection } from 'next/server';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import AuthenticatedShell from '@/app/components/AuthenticatedShell';
+import ActionItemsProgressBar from '@/app/components/ActionItemsProgressBar';
 import DecisionCard from '@/app/components/DecisionCard';
 import Button from '@/app/components/Button';
 import { Badge } from '@/app/components/Badge';
@@ -29,7 +30,7 @@ async function WorkspaceContent({ paramsPromise }: { paramsPromise: Promise<{ id
     notFound();
   }
 
-  const { workspace, decisions, members } = data;
+  const { workspace, decisions, members, actionItemsProgress, actionItemsLoadError } = data;
   const isOwner = workspace.owner_id === currentUser.id;
   const isAdmin =
     isOwner || members.some((m) => m.user_id === currentUser.id && m.role === 'admin');
@@ -98,6 +99,58 @@ async function WorkspaceContent({ paramsPromise }: { paramsPromise: Promise<{ id
           canEdit={isAdmin}
           canDelete={isOwner}
         />
+
+        {/* Workspace Action Items Progress */}
+        <section
+          aria-labelledby="workspace-progress-heading"
+          className="bg-white border border-gray-200 rounded-xl p-5 mb-6 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 id="workspace-progress-heading" className="text-sm font-semibold text-gray-900">
+                Action Items Progress
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {actionItemsProgress.total === 0
+                  ? 'No action items created in this workspace yet.'
+                  : `${actionItemsProgress.completed} completed · ${actionItemsProgress.remaining} remaining${
+                      actionItemsProgress.overdue > 0
+                        ? ` · ${actionItemsProgress.overdue} overdue`
+                        : ''
+                    }`}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {actionItemsProgress.overdue > 0 && (
+                <Button
+                  href={`/tasks?workspace=${workspace.id}&deadline=overdue`}
+                  variant="outline"
+                  size="sm"
+                  className="border-red-200 text-red-700 hover:bg-red-50"
+                >
+                  View Overdue ({actionItemsProgress.overdue})
+                </Button>
+              )}
+              <Button href={`/tasks?workspace=${workspace.id}`} variant="secondary" size="sm">
+                View Workspace Tasks →
+              </Button>
+            </div>
+          </div>
+
+          {actionItemsLoadError ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+            >
+              {actionItemsLoadError}
+            </div>
+          ) : (
+            <ActionItemsProgressBar
+              progress={actionItemsProgress}
+              label={`${workspace.name} Completion`}
+            />
+          )}
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Decisions inside this workspace */}
