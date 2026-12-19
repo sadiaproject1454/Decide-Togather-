@@ -44,6 +44,7 @@ async function DecisionDetailContent({
         actionItems={data.actionItems}
         actionItemsLoadError={data.actionItemsLoadError}
         workspaceAssignees={data.workspaceAssignees}
+        eligibleMemberCount={data.eligibleMemberCount}
         recentActivities={data.activities}
         activitiesLoadError={data.activitiesLoadError}
       />

@@ -31,6 +31,7 @@ import type {
 import ActionItemsSection from './ActionItemsSection';
 import EvidenceSection from './EvidenceSection';
 import OptionPointsSection from './OptionPointsSection';
+import SmartInsightsSection from './SmartInsightsSection';
 
 interface Props {
   decision: DecisionItem;
@@ -49,6 +50,7 @@ interface Props {
   actionItems: ActionItem[];
   actionItemsLoadError: string | null;
   workspaceAssignees: ActionItemAssigneeOption[];
+  eligibleMemberCount: number | null;
   recentActivities: DecisionActivityItem[];
   activitiesLoadError: string | null;
 }
@@ -193,6 +195,7 @@ export default function DecisionDetailClient({
   actionItems,
   actionItemsLoadError,
   workspaceAssignees,
+  eligibleMemberCount,
   recentActivities,
   activitiesLoadError,
 }: Props) {
@@ -1481,6 +1484,19 @@ export default function DecisionDetailClient({
             </Button>
           </div>
         </div>
+      </div>
+
+      {/* Smart Recommendations & Decision Insights */}
+      <div className="mt-6">
+        <SmartInsightsSection
+          options={decision.options}
+          status={decision.status}
+          evidence={evidence}
+          optionPoints={optionPoints}
+          eligibleMemberCount={eligibleMemberCount}
+          activeFinalization={activeFinalization}
+          finalizationLoadError={finalizationLoadError}
+        />
       </div>
     </div>
   );

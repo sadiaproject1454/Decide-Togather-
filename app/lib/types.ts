@@ -75,6 +75,7 @@ export interface DecisionOptionItem {
   decision_id: number;
   label: string;
   votes: number;
+  legacy_votes?: number;
   created_at: string;
 }
 

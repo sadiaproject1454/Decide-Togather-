@@ -391,6 +391,7 @@ export async function getDecisionDetails(
   actionItems: ActionItem[];
   actionItemsLoadError: string | null;
   workspaceAssignees: ActionItemAssigneeOption[];
+  eligibleMemberCount: number | null;
   activities: DecisionActivityItem[];
   activitiesLoadError: string | null;
 } | null> {
@@ -585,6 +586,10 @@ export async function getDecisionDetails(
       return a.full_name.localeCompare(b.full_name);
     });
 
+  const eligibleMemberCount = workspaceMembersRes.error
+    ? null
+    : workspaceAssignees.length;
+
   let actionItemsLoadError: string | null = null;
   let actionItems: ActionItem[] = [];
 
@@ -759,7 +764,15 @@ export async function getDecisionDetails(
       status: data.status as DecisionStatus,
       deadline: data.deadline,
       created_at: data.created_at,
-      options: (data.decision_options ?? []).sort((a, b) => a.id - b.id),
+      options: (data.decision_options ?? [])
+        .map((opt) => ({
+          ...opt,
+          legacy_votes:
+            typeof (opt as { legacy_votes?: unknown }).legacy_votes === 'number'
+              ? (opt as { legacy_votes: number }).legacy_votes
+              : 0,
+        }))
+        .sort((a, b) => a.id - b.id),
       activeFinalization,
     },
     workspaceName: wsObj?.name ?? 'Workspace',
@@ -776,6 +789,7 @@ export async function getDecisionDetails(
     actionItems,
     actionItemsLoadError,
     workspaceAssignees,
+    eligibleMemberCount,
     activities,
     activitiesLoadError,
   };
