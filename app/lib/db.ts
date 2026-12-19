@@ -5,6 +5,10 @@ import {
   ACTIVITY_TYPE_META,
   normalizeDecisionActivityType,
 } from '@/app/lib/decision-history';
+import {
+  computeWorkspaceAnalytics,
+  type WorkspaceAnalyticsSummary,
+} from '@/app/lib/workspace-analytics';
 import type {
   ActionItem,
   ActionItemAssigneeOption,
@@ -150,6 +154,110 @@ async function fetchDecisionFinalizationsMap(
   return { byDecisionId, error: null };
 }
 
+interface RawDecisionActivityRow {
+  id: number;
+  workspace_id: number;
+  decision_id: number;
+  actor_id: string | null;
+  activity_type: string;
+  summary: string;
+  metadata: unknown;
+  created_at: string;
+}
+
+async function mapDecisionActivityRows({
+  supabase,
+  rawActivities,
+  knownMembers,
+  canSeeEmails,
+  decisionTitleById,
+}: {
+  supabase: Awaited<ReturnType<typeof createClient>>;
+  rawActivities: RawDecisionActivityRow[];
+  knownMembers: { user_id: string; full_name: string }[];
+  canSeeEmails: boolean;
+  decisionTitleById?: Map<number, string>;
+}): Promise<DecisionActivityItem[]> {
+  if (rawActivities.length === 0) return [];
+
+  const memberNameMap = new Map(
+    knownMembers.map((m) => [m.user_id, m.full_name])
+  );
+  const extraUserIds = Array.from(
+    new Set(
+      rawActivities
+        .flatMap((row) => {
+          const meta =
+            row.metadata &&
+            typeof row.metadata === 'object' &&
+            !Array.isArray(row.metadata)
+              ? (row.metadata as Record<string, unknown>)
+              : {};
+          const assignedTo =
+            typeof meta.assigned_to === 'string' ? meta.assigned_to : null;
+          return [row.actor_id, assignedTo];
+        })
+        .filter(
+          (id): id is string =>
+            typeof id === 'string' &&
+            id.length > 0 &&
+            !memberNameMap.has(id)
+        )
+    )
+  );
+
+  const extraUsers = new Map<string, { full_name: string; email: string }>();
+  if (extraUserIds.length > 0) {
+    const { data: extraRows } = await supabase
+      .from('users')
+      .select('id, full_name, email')
+      .in('id', extraUserIds);
+    for (const u of extraRows ?? []) {
+      extraUsers.set(u.id, { full_name: u.full_name, email: u.email });
+    }
+  }
+
+  const resolveUserName = (userId: string | null, fallback: string): string => {
+    if (!userId) return fallback;
+    const memberName = memberNameMap.get(userId);
+    if (memberName) return memberName;
+    const extra = extraUsers.get(userId);
+    const trimmed = extra?.full_name?.trim();
+    if (trimmed) return trimmed;
+    if (canSeeEmails && extra?.email) return extra.email;
+    return fallback;
+  };
+
+  return rawActivities.map((row) => {
+    const activityType = normalizeDecisionActivityType(row.activity_type);
+    const meta =
+      row.metadata &&
+      typeof row.metadata === 'object' &&
+      !Array.isArray(row.metadata)
+        ? (row.metadata as Record<string, unknown>)
+        : {};
+    const assignedTo =
+      typeof meta.assigned_to === 'string' ? meta.assigned_to : null;
+
+    return {
+      id: row.id,
+      workspace_id: row.workspace_id,
+      decision_id: row.decision_id,
+      decisionTitle: decisionTitleById?.get(row.decision_id),
+      actor_id: row.actor_id,
+      actorName: resolveUserName(row.actor_id, 'Former Member'),
+      activity_type: activityType,
+      category: ACTIVITY_TYPE_META[activityType].category,
+      summary: row.summary,
+      metadata: meta,
+      assignedMemberName: assignedTo
+        ? resolveUserName(assignedTo, 'Former Member')
+        : null,
+      created_at: row.created_at,
+    };
+  });
+}
+
 export async function getUserWorkspaces(currentUserId?: string): Promise<WorkspaceSummary[]> {
   const supabase = await createClient();
 
@@ -205,6 +313,7 @@ export async function getWorkspaceDetails(
   members: WorkspaceMemberItem[];
   actionItemsProgress: ActionItemsProgressSummary;
   actionItemsLoadError: string | null;
+  analytics: WorkspaceAnalyticsSummary;
 } | null> {
   const supabase = await createClient();
 
@@ -216,22 +325,41 @@ export async function getWorkspaceDetails(
 
   if (error || !ws) return null;
 
-  const [{ data: decisionsData }, { data: membersData }, actionItemsRes] = await Promise.all([
-    supabase
-      .from('decisions')
-      .select('*, decision_options(*)')
-      .eq('workspace_id', workspaceId)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('workspace_members')
-      .select('id, workspace_id, user_id, role, joined_at, users(id, email, full_name, avatar_url)')
-      .eq('workspace_id', workspaceId)
-      .order('joined_at', { ascending: true }),
-    supabase
-      .from('action_items')
-      .select('status, due_date')
-      .eq('workspace_id', workspaceId),
-  ]);
+  const [decisionsRes, membersRes, actionItemsRes, activitiesRes] =
+    await Promise.all([
+      supabase
+        .from('decisions')
+        .select('*, decision_options(*)')
+        .eq('workspace_id', workspaceId)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('workspace_members')
+        .select(
+          'id, workspace_id, user_id, role, joined_at, users(id, email, full_name, avatar_url)'
+        )
+        .eq('workspace_id', workspaceId)
+        .order('joined_at', { ascending: true }),
+      supabase
+        .from('action_items')
+        .select('status, due_date')
+        .eq('workspace_id', workspaceId),
+      supabase
+        .from('decision_activities')
+        .select('*')
+        .eq('workspace_id', workspaceId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(12),
+    ]);
+
+  const decisionsLoadError = decisionsRes.error
+    ? 'Unable to load workspace decisions right now.'
+    : null;
+  const membersLoadError = membersRes.error
+    ? 'Unable to load workspace member roster right now.'
+    : null;
+  const decisionsData = decisionsRes.data ?? [];
+  const membersData = membersRes.data ?? [];
 
   let actionItemsLoadError: string | null = null;
   let normalizedWorkspaceTaskRows: { status: ActionItemStatus; due_date: string | null }[] = [];
@@ -256,19 +384,19 @@ export async function getWorkspaceDetails(
     isCurrentOwner ||
     Boolean(
       currentUserId &&
-        (membersData ?? []).some(
+        membersData.some(
           (row) => row.user_id === currentUserId && row.role === 'admin'
         )
     );
 
-  const decisionIds = (decisionsData ?? []).map((d) => d.id);
-  const { byDecisionId: activeFinalizationsByDecision } =
+  const decisionIds = decisionsData.map((d) => d.id);
+  const { byDecisionId: activeFinalizationsByDecision, error: finalizationsLoadError } =
     await fetchDecisionFinalizationsMap(supabase, decisionIds, {
       activeOnly: true,
       canSeeEmailsByWorkspace: new Map([[workspaceId, canViewMemberEmails]]),
     });
 
-  const decisions: DecisionItem[] = (decisionsData ?? []).map((d) => ({
+  const decisions: DecisionItem[] = decisionsData.map((d) => ({
     id: d.id,
     workspace_id: d.workspace_id,
     created_by: d.created_by,
@@ -277,11 +405,19 @@ export async function getWorkspaceDetails(
     status: d.status as DecisionStatus,
     deadline: d.deadline,
     created_at: d.created_at,
-    options: (d.decision_options ?? []).sort((a, b) => a.id - b.id),
+    options: (d.decision_options ?? [])
+      .map((opt) => ({
+        ...opt,
+        legacy_votes:
+          typeof (opt as { legacy_votes?: unknown }).legacy_votes === 'number'
+            ? (opt as { legacy_votes: number }).legacy_votes
+            : 0,
+      }))
+      .sort((a, b) => a.id - b.id),
     activeFinalization: activeFinalizationsByDecision.get(d.id)?.[0] ?? null,
   }));
 
-  const members: WorkspaceMemberItem[] = (membersData ?? [])
+  const members: WorkspaceMemberItem[] = membersData
     .map((m) => {
       const joinedUser = Array.isArray(m.users) ? m.users[0] : m.users;
       const isMemberOwner = m.user_id === ws.owner_id;
@@ -317,6 +453,46 @@ export async function getWorkspaceDetails(
       return a.joined_at.localeCompare(b.joined_at);
     });
 
+  let activitiesLoadError: string | null = null;
+  let recentActivities: DecisionActivityItem[] = [];
+
+  if (activitiesRes.error) {
+    activitiesLoadError = isMissingRelationError(
+      activitiesRes.error,
+      'decision_activities'
+    )
+      ? 'Workspace activity timeline requires migration 20261219000003_decision_activities.sql to be applied in Supabase.'
+      : 'Unable to load recent workspace activity right now.';
+  } else {
+    const decisionTitleById = new Map(decisions.map((d) => [d.id, d.title]));
+    const knownMemberNames = members.map((m) => ({
+      user_id: m.user_id,
+      full_name: m.user.full_name?.trim() || (canViewMemberEmails ? m.user.email : '') || 'Member',
+    }));
+    recentActivities = await mapDecisionActivityRows({
+      supabase,
+      rawActivities: activitiesRes.data ?? [],
+      knownMembers: knownMemberNames,
+      canSeeEmails: canViewMemberEmails,
+      decisionTitleById,
+    });
+  }
+
+  const eligibleMemberCount = membersRes.error ? null : members.length;
+  const analytics = computeWorkspaceAnalytics({
+    decisions,
+    eligibleMemberCount,
+    actionItemsProgress,
+    recentActivities,
+    dataStatus: {
+      decisionsLoadError,
+      membersLoadError,
+      actionItemsLoadError,
+      finalizationsLoadError,
+      activitiesLoadError,
+    },
+  });
+
   const currentMembership = currentUserId
     ? members.find((m) => m.user_id === currentUserId)
     : undefined;
@@ -338,6 +514,7 @@ export async function getWorkspaceDetails(
     members,
     actionItemsProgress,
     actionItemsLoadError,
+    analytics,
   };
 }
 
@@ -682,75 +859,11 @@ export async function getDecisionDetails(
       ? 'Activity timeline requires migration 20261219000003_decision_activities.sql to be applied in Supabase.'
       : 'Unable to load decision activity history right now.';
   } else {
-    const rawActivities = activitiesRes.data ?? [];
-    const activityMemberMap = new Map(workspaceAssignees.map((m) => [m.user_id, m]));
-    const activityUserIds = Array.from(
-      new Set(
-        rawActivities
-          .flatMap((row) => {
-            const meta =
-              row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
-                ? (row.metadata as Record<string, unknown>)
-                : {};
-            const assignedTo =
-              typeof meta.assigned_to === 'string' ? meta.assigned_to : null;
-            return [row.actor_id, assignedTo];
-          })
-          .filter(
-            (id): id is string =>
-              typeof id === 'string' &&
-              id.length > 0 &&
-              !activityMemberMap.has(id)
-          )
-      )
-    );
-
-    const activityExtraUsers = new Map<string, { full_name: string; email: string }>();
-    if (activityUserIds.length > 0) {
-      const { data: extraRows } = await supabase
-        .from('users')
-        .select('id, full_name, email')
-        .in('id', activityUserIds);
-      for (const u of extraRows ?? []) {
-        activityExtraUsers.set(u.id, { full_name: u.full_name, email: u.email });
-      }
-    }
-
-    const resolveActivityUser = (userId: string | null, fallback: string): string => {
-      if (!userId) return fallback;
-      const member = activityMemberMap.get(userId);
-      if (member) return member.full_name;
-      const extra = activityExtraUsers.get(userId);
-      const trimmed = extra?.full_name?.trim();
-      if (trimmed) return trimmed;
-      if (isWorkspaceAdmin && extra?.email) return extra.email;
-      return fallback;
-    };
-
-    activities = rawActivities.map((row) => {
-      const activityType = normalizeDecisionActivityType(row.activity_type);
-      const meta =
-        row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
-          ? (row.metadata as Record<string, unknown>)
-          : {};
-      const assignedTo =
-        typeof meta.assigned_to === 'string' ? meta.assigned_to : null;
-
-      return {
-        id: row.id,
-        workspace_id: row.workspace_id,
-        decision_id: row.decision_id,
-        actor_id: row.actor_id,
-        actorName: resolveActivityUser(row.actor_id, 'Former Member'),
-        activity_type: activityType,
-        category: ACTIVITY_TYPE_META[activityType].category,
-        summary: row.summary,
-        metadata: meta,
-        assignedMemberName: assignedTo
-          ? resolveActivityUser(assignedTo, 'Former Member')
-          : null,
-        created_at: row.created_at,
-      };
+    activities = await mapDecisionActivityRows({
+      supabase,
+      rawActivities: activitiesRes.data ?? [],
+      knownMembers: workspaceAssignees,
+      canSeeEmails: isWorkspaceAdmin,
     });
   }
 

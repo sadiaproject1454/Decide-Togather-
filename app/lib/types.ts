@@ -192,6 +192,7 @@ export interface DecisionActivityItem {
   id: number;
   workspace_id: number;
   decision_id: number;
+  decisionTitle?: string;
   actor_id: string | null;
   actorName: string;
   activity_type: DecisionActivityType;
