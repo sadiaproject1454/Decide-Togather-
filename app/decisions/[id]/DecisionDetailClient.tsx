@@ -30,6 +30,7 @@ import type {
 } from '@/app/lib/types';
 import ActionItemsSection from './ActionItemsSection';
 import EvidenceSection from './EvidenceSection';
+import ExportReportControls from './ExportReportControls';
 import OptionPointsSection from './OptionPointsSection';
 import SmartInsightsSection from './SmartInsightsSection';
 
@@ -469,6 +470,8 @@ export default function DecisionDetailClient({
             </span>
           )}
         </div>
+
+        <ExportReportControls decisionId={decision.id} />
       </div>
 
       {/* Formal Final Decision Outcome Card (visible to all authorized workspace members) */}
