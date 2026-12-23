@@ -408,13 +408,15 @@ export default function DecisionDetailClient({
           {workspaceName}
         </Link>
         <span>/</span>
-        <span className="text-gray-700 font-medium truncate max-w-xs">{decision.title}</span>
+        <span className="text-gray-700 font-medium truncate max-w-[150px] sm:max-w-xs">
+          {decision.title}
+        </span>
       </nav>
 
       {/* Decision Header Card */}
       <div className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6 mb-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug">
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug break-words min-w-0">
             {decision.title}
           </h1>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1081,7 +1083,7 @@ export default function DecisionDetailClient({
       {/* Main Details Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Options & Evidence */}
-        <div className="md:col-span-2 space-y-6">
+        <div className="md:col-span-2 space-y-6 min-w-0">
           <div className="bg-white border border-gray-200 rounded-xl p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div className="flex flex-wrap items-center gap-2">
@@ -1330,7 +1332,7 @@ export default function DecisionDetailClient({
         </div>
 
         {/* Decision Insights & Navigation Sidebar */}
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0">
           <section
             aria-labelledby="decision-insights-heading"
             className="bg-white border border-gray-200 rounded-xl p-5 space-y-3.5"

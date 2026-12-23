@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
 import AuthenticatedShell from '@/app/components/AuthenticatedShell';
+import PageSkeleton from '@/app/components/PageSkeleton';
 import { requireUser } from '@/app/lib/auth';
 import { getTasksDashboardData } from '@/app/lib/db';
 import type { ActionItemDeadlineFilter } from '@/app/lib/types';
@@ -63,7 +64,7 @@ async function TasksContent({
 
 export default function TasksPage(props: PageProps<'/tasks'>) {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-gray-400">Loading action items…</div>}>
+    <Suspense fallback={<PageSkeleton variant="dashboard" label="Loading action items" />}>
       <TasksContent searchParamsPromise={props.searchParams} />
     </Suspense>
   );

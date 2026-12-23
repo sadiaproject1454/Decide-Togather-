@@ -63,6 +63,12 @@ export function validateEvidenceInputs(
       };
     }
 
+    if (parsed.username || parsed.password) {
+      return {
+        error: `URLs must not include embedded credentials ("${trimmed}").`,
+      };
+    }
+
     if (!parsed.hostname) {
       return {
         error: `Please enter a valid URL with a domain name for "${trimmed}".`,
@@ -100,7 +106,12 @@ export function getSafeHttpUrl(rawUrl: string | null | undefined): string | null
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl.trim());
-    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+    if (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.hostname &&
+      !parsed.username &&
+      !parsed.password
+    ) {
       return parsed.toString();
     }
   } catch {

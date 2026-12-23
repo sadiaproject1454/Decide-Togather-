@@ -48,12 +48,18 @@ export default function ProfileForm({ profile }: { profile: UserProfile }) {
 
         <form action={formAction} className="space-y-4">
           {state?.error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg">
+            <div
+              role="alert"
+              className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg"
+            >
               {state.error}
             </div>
           )}
           {state?.success && (
-            <div className="bg-green-50 border border-green-200 text-green-700 text-sm px-4 py-3 rounded-lg">
+            <div
+              role="status"
+              className="bg-green-50 border border-green-200 text-green-700 text-sm px-4 py-3 rounded-lg"
+            >
               ✅ {state.success}
             </div>
           )}
@@ -80,6 +86,7 @@ export default function ProfileForm({ profile }: { profile: UserProfile }) {
               name="fullName"
               type="text"
               required
+              maxLength={100}
               defaultValue={profile.full_name}
               placeholder="Your name"
               className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
@@ -94,6 +101,7 @@ export default function ProfileForm({ profile }: { profile: UserProfile }) {
               id="bio"
               name="bio"
               rows={3}
+              maxLength={500}
               defaultValue={profile.bio}
               placeholder="e.g. Product Designer working on mobile experiences"
               className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
@@ -108,6 +116,7 @@ export default function ProfileForm({ profile }: { profile: UserProfile }) {
               id="avatarUrl"
               name="avatarUrl"
               type="url"
+              maxLength={500}
               defaultValue={profile.avatar_url ?? ''}
               placeholder="https://example.com/avatar.png"
               className="w-full px-3.5 py-2.5 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"

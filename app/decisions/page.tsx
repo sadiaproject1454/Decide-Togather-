@@ -4,6 +4,7 @@ import AuthenticatedShell from '@/app/components/AuthenticatedShell';
 import DecisionCard from '@/app/components/DecisionCard';
 import Button from '@/app/components/Button';
 import { Badge, StatusBadge } from '@/app/components/Badge';
+import PageSkeleton from '@/app/components/PageSkeleton';
 import { requireUser } from '@/app/lib/auth';
 import { getAllUserDecisions, getUserWorkspaces } from '@/app/lib/db';
 
@@ -26,8 +27,8 @@ async function DecisionsContent() {
 
   return (
     <AuthenticatedShell>
-      <div className="p-6 md:p-8 max-w-5xl mx-auto">
-        <div className="flex items-center justify-between mb-8">
+      <div className="p-4 sm:p-6 md:p-8 max-w-5xl mx-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">All Decisions</h1>
             <p className="text-sm text-gray-500 mt-1">
@@ -108,7 +109,7 @@ async function DecisionsContent() {
 
 export default function DecisionsPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-gray-400">Loading decisions…</div>}>
+    <Suspense fallback={<PageSkeleton variant="list" label="Loading decisions" />}>
       <DecisionsContent />
     </Suspense>
   );

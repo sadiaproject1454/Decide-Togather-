@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { connection } from 'next/server';
 import { notFound } from 'next/navigation';
 import AuthenticatedShell from '@/app/components/AuthenticatedShell';
+import PageSkeleton from '@/app/components/PageSkeleton';
 import { requireUser } from '@/app/lib/auth';
 import { getDecisionDetails } from '@/app/lib/db';
 import DecisionDetailClient from './DecisionDetailClient';
@@ -54,7 +55,7 @@ async function DecisionDetailContent({
 
 export default function DecisionDetailPage(props: PageProps<'/decisions/[id]'>) {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-gray-400">Loading decision…</div>}>
+    <Suspense fallback={<PageSkeleton variant="detail" label="Loading decision details" />}>
       <DecisionDetailContent paramsPromise={props.params} />
     </Suspense>
   );

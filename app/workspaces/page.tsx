@@ -4,6 +4,7 @@ import Link from 'next/link';
 import AuthenticatedShell from '@/app/components/AuthenticatedShell';
 import CreateWorkspaceForm from '@/app/components/CreateWorkspaceForm';
 import { Badge } from '@/app/components/Badge';
+import PageSkeleton from '@/app/components/PageSkeleton';
 import { requireUser } from '@/app/lib/auth';
 import { getUserWorkspaces } from '@/app/lib/db';
 import DeletedWorkspaceBanner from './DeletedWorkspaceBanner';
@@ -129,7 +130,7 @@ async function WorkspacesListContent() {
 
 export default function WorkspacesPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-sm text-gray-400">Loading workspaces…</div>}>
+    <Suspense fallback={<PageSkeleton variant="list" label="Loading workspaces" />}>
       <WorkspacesListContent />
     </Suspense>
   );

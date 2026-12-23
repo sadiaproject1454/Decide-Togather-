@@ -48,8 +48,8 @@ export default function Button({
 }: ButtonProps) {
   const baseClasses = `
     inline-flex items-center justify-center gap-2 rounded-lg font-medium
-    transition-colors duration-150 cursor-pointer focus:outline-none
-    focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2
+    transition-colors duration-150 cursor-pointer focus-visible:outline-none
+    focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2
     disabled:opacity-50 disabled:cursor-not-allowed
   `;
 

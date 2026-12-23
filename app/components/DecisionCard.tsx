@@ -14,17 +14,19 @@ export default function DecisionCard({ decision }: DecisionCardProps) {
   return (
     <Link
       href={`/decisions/${decision.id}`}
-      className="block bg-white border border-gray-200 rounded-xl p-5 hover:shadow-md hover:border-indigo-300 transition-all duration-150 group"
+      className="block bg-white border border-gray-200 rounded-xl p-5 hover:shadow-md hover:border-indigo-300 transition-all duration-150 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
     >
       <div className="flex items-start justify-between gap-3 mb-3">
-        <h3 className="text-sm font-semibold text-gray-900 group-hover:text-indigo-700 leading-snug">
+        <h3 className="text-sm font-semibold text-gray-900 group-hover:text-indigo-700 leading-snug min-w-0 break-words">
           {decision.title}
         </h3>
-        {isFinalized ? (
-          <Badge label="Finalized" color="purple" />
-        ) : (
-          <StatusBadge status={decision.status} />
-        )}
+        <div className="shrink-0">
+          {isFinalized ? (
+            <Badge label="Finalized" color="purple" />
+          ) : (
+            <StatusBadge status={decision.status} />
+          )}
+        </div>
       </div>
 
       <p className="text-xs text-gray-500 leading-relaxed line-clamp-2 mb-4 min-h-[2.25rem]">

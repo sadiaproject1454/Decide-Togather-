@@ -2,7 +2,6 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { headers } from 'next/headers';
 import { createClient } from '@/app/lib/supabase/server';
 import { resolveValidatedAppOrigin } from '@/app/lib/invitations';
 import {
@@ -16,33 +15,19 @@ export interface AuthActionState {
   success?: string;
 }
 
-async function resolveAuthRedirectOrigin(): Promise<string> {
+async function resolveAuthRedirectOrigin(): Promise<
+  { origin: string } | { error: string }
+> {
   const validated = await resolveValidatedAppOrigin();
   if ('origin' in validated) {
-    return validated.origin;
+    return { origin: validated.origin };
   }
 
-  const headerList = await headers();
-  const rawOrigin = headerList.get('origin')?.trim();
-  const rawHost = headerList.get('host')?.trim();
-
-  if (rawOrigin && rawHost) {
-    try {
-      const parsed = new URL(rawOrigin);
-      if (
-        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-        !parsed.username &&
-        !parsed.password &&
-        parsed.host.toLowerCase() === rawHost.toLowerCase()
-      ) {
-        return parsed.origin;
-      }
-    } catch {
-      // Fall through to default local origin
-    }
+  if (process.env.NODE_ENV !== 'production') {
+    return { origin: 'http://localhost:3000' };
   }
 
-  return 'http://localhost:3000';
+  return { error: validated.error };
 }
 
 export async function loginAction(
@@ -83,15 +68,22 @@ export async function signupAction(
   if (!fullName || fullName.length < 2) {
     return { error: 'Please enter your full name (at least 2 characters).' };
   }
-  if (!email) {
+  if (fullName.length > 100) {
+    return { error: 'Full name must be 100 characters or fewer.' };
+  }
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return { error: 'Please enter a valid email address.' };
   }
   if (password.length < 8) {
     return { error: 'Password must be at least 8 characters long.' };
   }
 
-  const origin = await resolveAuthRedirectOrigin();
-  const callbackUrl = new URL('/auth/callback', origin);
+  const originResult = await resolveAuthRedirectOrigin();
+  if ('error' in originResult) {
+    return { error: originResult.error };
+  }
+
+  const callbackUrl = new URL('/auth/callback', originResult.origin);
   if (safeNext !== DEFAULT_AUTH_REDIRECT) {
     callbackUrl.searchParams.set('next', safeNext);
   }
