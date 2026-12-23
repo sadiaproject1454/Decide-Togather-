@@ -138,10 +138,12 @@ export async function createDecisionAction(
     return { error: optionsError.message };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath('/workspaces');
   revalidatePath(`/workspaces/${workspaceId}`);
+  revalidatePath('/notifications');
   redirect(`/decisions/${decision.id}`);
 }
 
@@ -323,6 +325,7 @@ export async function updateDecisionAction(
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${updatedDecision.workspace_id}`);
 
   return { success: 'Decision updated successfully.' };
@@ -354,10 +357,12 @@ export async function deleteDecisionAction(
     return { error: 'Decision not found or you do not have permission to delete it.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath('/workspaces');
   revalidatePath(`/workspaces/${data.workspace_id}`);
+  revalidatePath('/notifications');
 
   redirect(`/workspaces/${data.workspace_id}?decisionDeleted=1`);
 }
@@ -461,6 +466,7 @@ export async function voteDecisionOptionAction(
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${voteResult.decision_id}`);
   revalidatePath(`/decisions/${voteResult.decision_id}/history`);
+  revalidatePath(`/decisions/${voteResult.decision_id}/report`);
   revalidatePath(`/workspaces/${parentDecision.workspace_id}`);
 
   const previousOptionId =
@@ -547,6 +553,7 @@ export async function closeDecisionAction(
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${closedDecision.workspace_id}`);
 
   return {
@@ -650,11 +657,14 @@ export async function finalizeDecisionAction(
     return { error: 'Could not verify the saved decision finalization.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${existingDecision.workspace_id}`);
+  revalidatePath('/notifications');
 
   return {
     success: `"${existingDecision.title}" finalized with "${result.selected_option_label}".`,
@@ -750,11 +760,14 @@ export async function reopenDecisionAction(
     return { error: 'Could not verify the reopened decision state.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/decisions');
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${existingDecision.workspace_id}`);
+  revalidatePath('/notifications');
 
   return {
     success: `"${existingDecision.title}" has been reopened (${nextStatus === 'voting' ? 'Voting' : 'Open'}). Previous finalization details remain preserved in history.`,

@@ -546,6 +546,157 @@ export type Database = {
           },
         ]
       }
+      notification_preferences: {
+        Row: {
+          created_at: string
+          in_app_decision_finalizations: boolean
+          in_app_invitations: boolean
+          in_app_new_decisions: boolean
+          in_app_task_assignments: boolean
+          in_app_task_reminders: boolean
+          in_app_voting_reminders: boolean
+          reminder_lead_hours: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          in_app_decision_finalizations?: boolean
+          in_app_invitations?: boolean
+          in_app_new_decisions?: boolean
+          in_app_task_assignments?: boolean
+          in_app_task_reminders?: boolean
+          in_app_voting_reminders?: boolean
+          reminder_lead_hours?: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          in_app_decision_finalizations?: boolean
+          in_app_invitations?: boolean
+          in_app_new_decisions?: boolean
+          in_app_task_assignments?: boolean
+          in_app_task_reminders?: boolean
+          in_app_voting_reminders?: boolean
+          reminder_lead_hours?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_preferences_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notifications: {
+        Row: {
+          action_item_id: number | null
+          actor_id: string | null
+          body: string
+          created_at: string
+          decision_id: number | null
+          dedupe_key: string | null
+          id: number
+          invitation_id: number | null
+          metadata: Record<string, unknown>
+          notification_type: string
+          read_at: string | null
+          recipient_id: string
+          target_path: string
+          title: string
+          workspace_id: number | null
+        }
+        Insert: {
+          action_item_id?: number | null
+          actor_id?: string | null
+          body?: string
+          created_at?: string
+          decision_id?: number | null
+          dedupe_key?: string | null
+          id?: never
+          invitation_id?: number | null
+          metadata?: Record<string, unknown>
+          notification_type: string
+          read_at?: string | null
+          recipient_id: string
+          target_path?: string
+          title: string
+          workspace_id?: number | null
+        }
+        Update: {
+          action_item_id?: number | null
+          actor_id?: string | null
+          body?: string
+          created_at?: string
+          decision_id?: number | null
+          dedupe_key?: string | null
+          id?: never
+          invitation_id?: number | null
+          metadata?: Record<string, unknown>
+          notification_type?: string
+          read_at?: string | null
+          recipient_id?: string
+          target_path?: string
+          title?: string
+          workspace_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifications_action_item_id_fkey"
+            columns: ["action_item_id"]
+            isOneToOne: false
+            referencedRelation: "action_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_actor_id_fkey"
+            columns: ["actor_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_decision_id_fkey"
+            columns: ["decision_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_decision_workspace_fkey"
+            columns: ["decision_id", "workspace_id"]
+            isOneToOne: false
+            referencedRelation: "decisions"
+            referencedColumns: ["id", "workspace_id"]
+          },
+          {
+            foreignKeyName: "notifications_invitation_id_fkey"
+            columns: ["invitation_id"]
+            isOneToOne: false
+            referencedRelation: "workspace_invitations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_recipient_id_fkey"
+            columns: ["recipient_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       users: {
         Row: {
           avatar_url: string | null
@@ -787,6 +938,10 @@ export type Database = {
         }[];
       };
       increment_option_vote: { Args: { p_option_id: number }; Returns: number };
+      mark_all_notifications_read: {
+        Args: Record<string, never>;
+        Returns: number;
+      };
       reopen_decision: {
         Args: {
           p_decision_id: number;
@@ -801,6 +956,10 @@ export type Database = {
           reopened_by: string | null;
           workspace_id: number;
         }[];
+      };
+      sync_my_deadline_reminders: {
+        Args: Record<string, never>;
+        Returns: number;
       };
     }
     Enums: {

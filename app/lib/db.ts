@@ -9,6 +9,12 @@ import {
   computeWorkspaceAnalytics,
   type WorkspaceAnalyticsSummary,
 } from '@/app/lib/workspace-analytics';
+import {
+  buildDefaultNotificationPreferences,
+  normalizeNotificationType,
+  normalizeReminderLeadHours,
+  sanitizeNotificationTargetPath,
+} from '@/app/lib/notifications';
 import type {
   ActionItem,
   ActionItemAssigneeOption,
@@ -22,6 +28,8 @@ import type {
   DecisionStatus,
   EvidenceItem,
   InvitationPreviewState,
+  NotificationItem,
+  NotificationPreferences,
   OptionPointType,
   WorkspaceInvitationItem,
   WorkspaceInvitationPreview,
@@ -30,6 +38,28 @@ import type {
   WorkspaceRole,
   WorkspaceSummary,
 } from '@/app/lib/types';
+
+function normalizeDecisionOptions(
+  rawOptions:
+    | {
+        id: number;
+        decision_id: number;
+        label: string;
+        votes: number;
+        created_at: string;
+        legacy_votes?: number;
+      }[]
+    | null
+    | undefined
+) {
+  return (rawOptions ?? [])
+    .map((opt) => ({
+      ...opt,
+      legacy_votes:
+        typeof opt.legacy_votes === 'number' ? opt.legacy_votes : 0,
+    }))
+    .sort((a, b) => a.id - b.id);
+}
 
 function isMissingRelationError(
   error: { code?: string | null; message?: string | null } | null | undefined,
@@ -405,15 +435,7 @@ export async function getWorkspaceDetails(
     status: d.status as DecisionStatus,
     deadline: d.deadline,
     created_at: d.created_at,
-    options: (d.decision_options ?? [])
-      .map((opt) => ({
-        ...opt,
-        legacy_votes:
-          typeof (opt as { legacy_votes?: unknown }).legacy_votes === 'number'
-            ? (opt as { legacy_votes: number }).legacy_votes
-            : 0,
-      }))
-      .sort((a, b) => a.id - b.id),
+    options: normalizeDecisionOptions(d.decision_options),
     activeFinalization: activeFinalizationsByDecision.get(d.id)?.[0] ?? null,
   }));
 
@@ -543,7 +565,7 @@ export async function getAllUserDecisions(): Promise<DecisionItem[]> {
     status: d.status as DecisionStatus,
     deadline: d.deadline,
     created_at: d.created_at,
-    options: (d.decision_options ?? []).sort((a, b) => a.id - b.id),
+    options: normalizeDecisionOptions(d.decision_options),
     activeFinalization: activeFinalizationsByDecision.get(d.id)?.[0] ?? null,
   }));
 }
@@ -586,8 +608,6 @@ export async function getDecisionDetails(
 
   const wsObj = Array.isArray(data.workspaces) ? data.workspaces[0] : data.workspaces;
   const creatorObj = Array.isArray(data.users) ? data.users[0] : data.users;
-  const creatorName =
-    creatorObj?.full_name?.trim() || creatorObj?.email || 'Team Member';
 
   let isWorkspaceAdmin = false;
   let canManage = false;
@@ -606,6 +626,23 @@ export async function getDecisionDetails(
       canManage = data.created_by === currentUserId || isWorkspaceAdmin;
     }
   }
+
+  const formatScopedCreatorName = (
+    userId: string | null | undefined,
+    profile: { full_name?: string | null; email?: string | null } | null | undefined
+  ): string => {
+    const trimmed = profile?.full_name?.trim();
+    if (trimmed) return trimmed;
+    const canSeeEmail = Boolean(
+      currentUserId && (isWorkspaceAdmin || (userId && userId === currentUserId))
+    );
+    if (canSeeEmail && profile?.email) {
+      return profile.email;
+    }
+    return 'Team Member';
+  };
+
+  const creatorName = formatScopedCreatorName(data.created_by, creatorObj);
 
   const activityLimit =
     options.activityLimit === null
@@ -686,8 +723,7 @@ export async function getDecisionDetails(
 
   const evidence: EvidenceItem[] = (evidenceRows ?? []).map((row) => {
     const evCreator = Array.isArray(row.users) ? row.users[0] : row.users;
-    const evCreatorName =
-      evCreator?.full_name?.trim() || evCreator?.email || 'Team Member';
+    const evCreatorName = formatScopedCreatorName(row.created_by, evCreator);
     const rowWithUrls = row as typeof row & {
       source_urls?: string[] | null;
       source_url?: string | null;
@@ -716,8 +752,7 @@ export async function getDecisionDetails(
 
   const optionPoints: DecisionOptionPointItem[] = (pointRows ?? []).map((row) => {
     const ptCreator = Array.isArray(row.users) ? row.users[0] : row.users;
-    const ptCreatorName =
-      ptCreator?.full_name?.trim() || ptCreator?.email || 'Team Member';
+    const ptCreatorName = formatScopedCreatorName(row.created_by, ptCreator);
     return {
       id: row.id,
       decision_id: row.decision_id,
@@ -877,15 +912,7 @@ export async function getDecisionDetails(
       status: data.status as DecisionStatus,
       deadline: data.deadline,
       created_at: data.created_at,
-      options: (data.decision_options ?? [])
-        .map((opt) => ({
-          ...opt,
-          legacy_votes:
-            typeof (opt as { legacy_votes?: unknown }).legacy_votes === 'number'
-              ? (opt as { legacy_votes: number }).legacy_votes
-              : 0,
-        }))
-        .sort((a, b) => a.id - b.id),
+      options: normalizeDecisionOptions(data.decision_options),
       activeFinalization,
     },
     workspaceName: wsObj?.name ?? 'Workspace',
@@ -1306,5 +1333,214 @@ export async function getTasksDashboardData(currentUserId: string): Promise<{
     workspaces,
     decisionsForCreation,
     assigneesByWorkspace,
+  };
+}
+
+function isMissingNotificationObjectError(
+  error: { code?: string | null; message?: string | null } | null | undefined
+): boolean {
+  if (!error) return false;
+  return (
+    isMissingRelationError(error, 'notifications') ||
+    isMissingRelationError(error, 'notification_preferences') ||
+    error.code === 'PGRST202' ||
+    error.code === '42883'
+  );
+}
+
+function mapNotificationRow(row: {
+  id: number;
+  recipient_id: string;
+  workspace_id: number | null;
+  decision_id: number | null;
+  action_item_id: number | null;
+  invitation_id: number | null;
+  actor_id: string | null;
+  notification_type: string;
+  title: string;
+  body: string;
+  target_path: string;
+  metadata: unknown;
+  read_at: string | null;
+  created_at: string;
+}): NotificationItem {
+  const meta =
+    row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+      ? (row.metadata as Record<string, unknown>)
+      : {};
+
+  return {
+    id: row.id,
+    recipient_id: row.recipient_id,
+    workspace_id: row.workspace_id,
+    decision_id: row.decision_id,
+    action_item_id: row.action_item_id,
+    invitation_id: row.invitation_id,
+    actor_id: row.actor_id,
+    notification_type: normalizeNotificationType(row.notification_type),
+    title: row.title,
+    body: row.body,
+    target_path: sanitizeNotificationTargetPath(row.target_path, '/notifications'),
+    metadata: meta,
+    read_at: row.read_at,
+    created_at: row.created_at,
+  };
+}
+
+function mapNotificationPreferencesRow(
+  userId: string,
+  row: {
+    user_id: string;
+    in_app_invitations: boolean;
+    in_app_new_decisions: boolean;
+    in_app_voting_reminders: boolean;
+    in_app_task_assignments: boolean;
+    in_app_task_reminders: boolean;
+    in_app_decision_finalizations: boolean;
+    reminder_lead_hours: number;
+    created_at: string;
+    updated_at: string;
+  } | null
+): NotificationPreferences {
+  if (!row) {
+    return buildDefaultNotificationPreferences(userId);
+  }
+  return {
+    user_id: row.user_id,
+    in_app_invitations: Boolean(row.in_app_invitations),
+    in_app_new_decisions: Boolean(row.in_app_new_decisions),
+    in_app_voting_reminders: Boolean(row.in_app_voting_reminders),
+    in_app_task_assignments: Boolean(row.in_app_task_assignments),
+    in_app_task_reminders: Boolean(row.in_app_task_reminders),
+    in_app_decision_finalizations: Boolean(row.in_app_decision_finalizations),
+    reminder_lead_hours: normalizeReminderLeadHours(row.reminder_lead_hours),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export async function getUnreadNotificationCount(
+  currentUserId: string
+): Promise<number> {
+  const supabase = await createClient();
+
+  const { count, error } = await supabase
+    .from('notifications')
+    .select('id', { count: 'exact', head: true })
+    .eq('recipient_id', currentUserId)
+    .is('read_at', null);
+
+  if (error) {
+    if (!isMissingNotificationObjectError(error)) {
+      console.error('[getUnreadNotificationCount] Failed to count unread notifications', {
+        code: error.code || 'UNKNOWN',
+      });
+    }
+    return 0;
+  }
+
+  return typeof count === 'number' && count > 0 ? count : 0;
+}
+
+export async function getNotificationPreferences(
+  currentUserId: string
+): Promise<{
+  preferences: NotificationPreferences;
+  loadError: string | null;
+}> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from('notification_preferences')
+    .select('*')
+    .eq('user_id', currentUserId)
+    .maybeSingle();
+
+  if (error) {
+    const loadError = isMissingNotificationObjectError(error)
+      ? 'Notification preferences require migration 20261223000001_notifications_and_reminders.sql to be applied in Supabase.'
+      : 'Unable to load notification preferences right now.';
+    return {
+      preferences: buildDefaultNotificationPreferences(currentUserId),
+      loadError,
+    };
+  }
+
+  return {
+    preferences: mapNotificationPreferencesRow(currentUserId, data),
+    loadError: null,
+  };
+}
+
+export async function getNotificationCenterData(
+  currentUserId: string
+): Promise<{
+  notifications: NotificationItem[];
+  unreadCount: number;
+  preferences: NotificationPreferences;
+  loadError: string | null;
+  preferencesError: string | null;
+}> {
+  const supabase = await createClient();
+
+  // Best-effort idempotent sync of caller's due/overdue/voting reminders
+  const { error: syncError } = await supabase.rpc('sync_my_deadline_reminders');
+  if (syncError && !isMissingNotificationObjectError(syncError)) {
+    console.error('[getNotificationCenterData] Reminder sync RPC error', {
+      code: syncError.code || 'UNKNOWN',
+    });
+  }
+
+  const [notificationsRes, unreadRes, prefsRes] = await Promise.all([
+    supabase
+      .from('notifications')
+      .select(
+        'id, recipient_id, workspace_id, decision_id, action_item_id, invitation_id, actor_id, notification_type, title, body, target_path, metadata, read_at, created_at'
+      )
+      .eq('recipient_id', currentUserId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(100),
+    supabase
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('recipient_id', currentUserId)
+      .is('read_at', null),
+    supabase
+      .from('notification_preferences')
+      .select('*')
+      .eq('user_id', currentUserId)
+      .maybeSingle(),
+  ]);
+
+  let loadError: string | null = null;
+  if (notificationsRes.error) {
+    loadError = isMissingNotificationObjectError(notificationsRes.error)
+      ? 'Notifications require migration 20261223000001_notifications_and_reminders.sql to be applied in Supabase.'
+      : 'Unable to load notifications right now.';
+  }
+
+  let preferencesError: string | null = null;
+  if (prefsRes.error) {
+    preferencesError = isMissingNotificationObjectError(prefsRes.error)
+      ? 'Notification preferences require migration 20261223000001_notifications_and_reminders.sql to be applied in Supabase.'
+      : 'Unable to load notification preferences right now.';
+  }
+
+  const notifications = (notificationsRes.data ?? []).map(mapNotificationRow);
+  const unreadCount =
+    unreadRes.error || typeof unreadRes.count !== 'number'
+      ? notifications.filter((n) => n.read_at === null).length
+      : Math.max(0, unreadRes.count);
+
+  return {
+    notifications,
+    unreadCount,
+    preferences: mapNotificationPreferencesRow(
+      currentUserId,
+      prefsRes.error ? null : prefsRes.data
+    ),
+    loadError,
+    preferencesError,
   };
 }

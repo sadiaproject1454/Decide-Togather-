@@ -382,10 +382,12 @@ export async function acceptWorkspaceInvitationAction(
     return { error: 'Could not accept this invitation. Please try again.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/workspaces');
   revalidatePath(`/workspaces/${accepted.workspace_id}`);
   revalidatePath('/decisions', 'layout');
+  revalidatePath('/notifications');
 
   redirect(`/workspaces/${accepted.workspace_id}`);
 }

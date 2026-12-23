@@ -73,10 +73,13 @@ async function verifyAssigneeBelongsToWorkspace(
 }
 
 function revalidateActionItemPaths(decisionId: number, workspaceId: number) {
+  revalidatePath('/', 'layout');
   revalidatePath('/tasks');
   revalidatePath('/dashboard');
+  revalidatePath('/notifications');
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${workspaceId}`);
 }
 

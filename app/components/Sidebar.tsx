@@ -1,28 +1,47 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { logoutAction } from '@/app/actions/auth';
+import { formatNotificationBadgeCount } from '@/app/lib/notifications';
 import { getInitials, type UserProfile, type WorkspaceSummary } from '@/app/lib/types';
 
 interface SidebarProps {
   user: UserProfile;
   workspaces: WorkspaceSummary[];
+  unreadNotificationCount?: number;
 }
 
-export default function Sidebar({ user, workspaces }: SidebarProps) {
+export default function Sidebar({
+  user,
+  workspaces,
+  unreadNotificationCount = 0,
+}: SidebarProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileOpen]);
+
   const displayName = user.full_name?.trim() || user.email.split('@')[0] || 'User';
   const initials = getInitials(displayName);
+  const badgeText = formatNotificationBadgeCount(unreadNotificationCount);
 
   const navItems = [
     { label: 'Dashboard', href: '/dashboard', icon: '🏠' },
     { label: 'Workspaces', href: '/workspaces', icon: '🗂️', matchPrefix: '/workspaces' },
     { label: 'Decisions', href: '/decisions', icon: '🗳️' },
     { label: 'Action Items', href: '/tasks', icon: '✅' },
+    { label: 'Notifications', href: '/notifications', icon: '🔔', badge: badgeText },
     { label: 'Profile', href: '/profile', icon: '👤' },
   ];
 
@@ -57,15 +76,24 @@ export default function Sidebar({ user, workspaces }: SidebarProps) {
             <Link
               key={item.label}
               href={item.href}
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                 isActive
                   ? 'bg-indigo-50 text-indigo-700'
                   : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
               }`}
             >
               <span className="text-base">{item.icon}</span>
-              {item.label}
+              <span className="flex-1">{item.label}</span>
+              {item.badge && (
+                <span
+                  aria-label={`${unreadNotificationCount} unread notifications`}
+                  className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-indigo-600 text-white tabular-nums"
+                >
+                  {item.badge}
+                </span>
+              )}
             </Link>
           );
         })}
@@ -85,8 +113,9 @@ export default function Sidebar({ user, workspaces }: SidebarProps) {
                 <Link
                   key={ws.id}
                   href={wsPath}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => setMobileOpen(false)}
-                  className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                  className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                     isActive
                       ? 'bg-indigo-50 text-indigo-700 font-medium'
                       : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900'
@@ -141,22 +170,49 @@ export default function Sidebar({ user, workspaces }: SidebarProps) {
           </div>
           <span className="text-sm">Decide Together</span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-gray-700"
-        >
-          Menu
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/notifications"
+            aria-label={
+              unreadNotificationCount > 0
+                ? `Notifications (${unreadNotificationCount} unread)`
+                : 'Notifications'
+            }
+            className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50"
+          >
+            <span aria-hidden="true">🔔</span>
+            {badgeText && (
+              <span className="absolute -top-1.5 -right-1.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold bg-indigo-600 text-white tabular-nums">
+                {badgeText}
+              </span>
+            )}
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            aria-expanded={mobileOpen}
+            className="px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            Menu
+          </button>
+        </div>
       </div>
 
       {/* Mobile slide-over */}
       {mobileOpen && (
-        <div className="md:hidden fixed inset-0 z-40 flex">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          className="md:hidden fixed inset-0 z-40 flex"
+        >
           <div className="w-64 bg-white h-full border-r border-gray-200 shadow-xl">
             {sidebarContent}
           </div>
-          <div
+          <button
+            type="button"
+            aria-label="Close navigation menu"
             className="flex-1 bg-black/30"
             onClick={() => setMobileOpen(false)}
           />

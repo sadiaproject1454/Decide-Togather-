@@ -99,6 +99,7 @@ export async function createOptionPointAction(
 
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${parentDecision.workspace_id}`);
 
   return {
@@ -147,6 +148,7 @@ export async function updateOptionPointAction(
 
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${updated.workspace_id}`);
 
   return {
@@ -190,6 +192,7 @@ export async function deleteOptionPointAction(
 
   revalidatePath(`/decisions/${decisionId}`);
   revalidatePath(`/decisions/${decisionId}/history`);
+  revalidatePath(`/decisions/${decisionId}/report`);
   revalidatePath(`/workspaces/${deleted.workspace_id}`);
 
   return {

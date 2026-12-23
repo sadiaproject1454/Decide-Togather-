@@ -170,10 +170,12 @@ export async function updateMemberRoleAction(
     return { error: 'Could not update member role or permission denied.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/workspaces');
   revalidatePath(`/workspaces/${workspaceId}`);
   revalidatePath('/decisions', 'layout');
+  revalidatePath('/notifications');
 
   return {
     success: `Role updated to ${updated.role}.`,
@@ -241,10 +243,12 @@ export async function removeWorkspaceMemberAction(
     return { error: 'Could not remove member or permission denied.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/workspaces');
   revalidatePath(`/workspaces/${workspaceId}`);
   revalidatePath('/decisions', 'layout');
+  revalidatePath('/notifications');
 
   if (isSelfLeave) {
     redirect('/workspaces?left=1');

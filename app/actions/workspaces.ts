@@ -54,6 +54,7 @@ export async function createWorkspaceAction(
     return { error: error?.message ?? 'Could not create workspace.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/workspaces');
   revalidatePath('/decisions/new');
@@ -98,6 +99,7 @@ export async function updateWorkspaceAction(
     return { error: 'Workspace not found or you do not have permission to edit it.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/workspaces');
   revalidatePath(`/workspaces/${workspaceId}`);
@@ -136,9 +138,11 @@ export async function deleteWorkspaceAction(
     return { error: 'Workspace not found or only the workspace owner can delete it.' };
   }
 
+  revalidatePath('/', 'layout');
   revalidatePath('/dashboard');
   revalidatePath('/workspaces');
   revalidatePath('/decisions', 'layout');
+  revalidatePath('/notifications');
 
   redirect('/workspaces?deleted=1');
 }

@@ -266,3 +266,52 @@ export function getInitials(nameOrEmail: string): string {
   }
   return cleaned.slice(0, 2).toUpperCase();
 }
+
+export type NotificationType =
+  | 'workspace_invitation'
+  | 'decision_created'
+  | 'voting_deadline_reminder'
+  | 'action_item_assigned'
+  | 'task_due_reminder'
+  | 'task_overdue'
+  | 'decision_finalized';
+
+export type NotificationFilter =
+  | 'all'
+  | 'unread'
+  | 'read'
+  | 'invitations'
+  | 'decisions'
+  | 'tasks';
+
+export type ReminderLeadHours = 12 | 24 | 48;
+
+export interface NotificationItem {
+  id: number;
+  recipient_id: string;
+  workspace_id: number | null;
+  decision_id: number | null;
+  action_item_id: number | null;
+  invitation_id: number | null;
+  actor_id: string | null;
+  notification_type: NotificationType;
+  title: string;
+  body: string;
+  target_path: string;
+  metadata: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface NotificationPreferences {
+  user_id: string;
+  in_app_invitations: boolean;
+  in_app_new_decisions: boolean;
+  in_app_voting_reminders: boolean;
+  in_app_task_assignments: boolean;
+  in_app_task_reminders: boolean;
+  in_app_decision_finalizations: boolean;
+  reminder_lead_hours: ReminderLeadHours;
+  created_at: string;
+  updated_at: string;
+}
